@@ -92,23 +92,69 @@ public class AppTest {
     @Test public void screenOpens() throws Exception {
         MainActivity a = Robolectric.buildActivity(MainActivity.class).create().start().resume().visible().get();
         a.showForecast(at8(new int[]{16, 70, 20}, new int[]{17, 45, 3}));
+        snap(a, "screen");
+        snap(Robolectric.buildActivity(WelcomeActivity.class).create().start().resume().visible().get(), "welcome");
+        android.graphics.drawable.Drawable icon = a.getDrawable(R.mipmap.ic_launcher);
+        Bitmap b = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888);
+        icon.setBounds(0, 0, 400, 400); icon.draw(new Canvas(b)); png(b, "icon");
+    }
+
+    private static void snap(android.app.Activity a, String name) throws Exception {
         View v = ((ViewGroup) ((ViewGroup) a.findViewById(android.R.id.content)).getChildAt(0)).getChildAt(0);
         v.measure(View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         v.layout(0, 0, 800, v.getMeasuredHeight());
         Bitmap b = Bitmap.createBitmap(800, v.getHeight(), Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(b); canvas.drawColor(-1); v.draw(canvas);
+        Canvas canvas = new Canvas(b);
+        android.graphics.drawable.Drawable back = a.getDrawable(R.drawable.background);
+        back.setBounds(0, 0, 800, v.getHeight()); back.draw(canvas); v.draw(canvas); png(b, name);
+    }
+
+    private static void png(Bitmap b, String name) throws Exception {
         new java.io.File("build").mkdirs();
-        try (FileOutputStream o = new FileOutputStream("build/screen.png")) { b.compress(Bitmap.CompressFormat.PNG, 90, o); }
+        try (FileOutputStream o = new FileOutputStream("build/" + name + ".png")) { b.compress(Bitmap.CompressFormat.PNG, 90, o); }
     }
 
     @Test public void savedKeyIsNeverShown() {
         new Prefs(RuntimeEnvironment.getApplication()).key("SECRET123");
-        MainActivity a = Robolectric.buildActivity(MainActivity.class).create().start().resume().visible().get();
-        a.aiSetup();
-        View dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestDialog().getWindow().getDecorView();
-        assertTrue(texts(dialog).contains("already saved and hidden"));
-        assertFalse((texts(dialog) + texts(a.getWindow().getDecorView())).contains("SECRET123"));
-        assertTrue(texts(a.getWindow().getDecorView()).contains("AI is on"));
+        View w = Robolectric.buildActivity(WelcomeActivity.class).create().start().resume().visible().get().getWindow().getDecorView();
+        View m = Robolectric.buildActivity(MainActivity.class).create().start().resume().visible().get().getWindow().getDecorView();
+        assertTrue(texts(w).contains("already saved and hidden"));
+        assertTrue(texts(m).contains("AI is on"));
+        assertFalse((texts(w) + texts(m)).contains("SECRET123"));
+    }
+
+    @Test public void firstOpenShowsSetupOnce() {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).create().get();
+        Intent i = org.robolectric.Shadows.shadowOf(a).getNextStartedActivity();
+        assertEquals(WelcomeActivity.class.getName(), i.getComponent().getClassName());
+        WelcomeActivity w = Robolectric.buildActivity(WelcomeActivity.class).create().get();
+        w.findViewById(R.id.skip).performClick();
+        assertTrue(w.isFinishing());
+        assertNull(org.robolectric.Shadows.shadowOf(Robolectric.buildActivity(MainActivity.class).create().get()).getNextStartedActivity());
+    }
+
+    @Test public void googleAccountOpensAiStudio() {
+        WelcomeActivity w = Robolectric.buildActivity(WelcomeActivity.class).create().get();
+        w.findViewById(R.id.google).performClick();
+        org.robolectric.shadows.ShadowActivity sh = org.robolectric.Shadows.shadowOf(w);
+        w.onActivityResult(sh.getNextStartedActivityForResult().requestCode, android.app.Activity.RESULT_OK,
+                new Intent().putExtra(android.accounts.AccountManager.KEY_ACCOUNT_NAME, "a+b@example.com"));
+        android.net.Uri u = sh.getNextStartedActivity().getData();
+        assertEquals("a+b@example.com", u.getQueryParameter("Email"));
+        assertEquals("https://aistudio.google.com/apikey", u.getQueryParameter("continue"));
+    }
+
+    @Test public void onlyKeyLikeTextIsAccepted() {
+        assertTrue(WelcomeActivity.looksLikeKey("AIzaSyA-1234567890_abcdefghij"));
+        assertFalse(WelcomeActivity.looksLikeKey("some other text I copied earlier today"));
+    }
+
+    @Test public void micOpensVoiceInput() {
+        new Prefs(RuntimeEnvironment.getApplication()).key("SECRET123");
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).create().get();
+        a.findViewById(R.id.speak).performClick();
+        assertEquals(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH,
+                org.robolectric.Shadows.shadowOf(a).getNextStartedActivityForResult().intent.getAction());
     }
 
     private static String texts(View v) {

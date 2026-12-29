@@ -2,9 +2,9 @@ package com.rainalert.app;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.app.TimePickerDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.location.Location;
@@ -15,10 +15,10 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.text.InputType;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
 import android.view.View;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -26,24 +26,28 @@ import org.json.JSONObject;
 
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    private static final int ASK_NOTIFY = 1, ASK_LOCATION = 2;
+    private static final int ASK_NOTIFY = 1, ASK_LOCATION = 2, SPEAK = 3;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Prefs prefs;
-    private Forecast forecast;
+    private volatile Forecast forecast;
+    private final List<String> talk = new ArrayList<>();
+    private TextToSpeech voice;
+    private boolean voiceReady, askedNotify;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         setContentView(R.layout.main);
         prefs = new Prefs(this);
         Alerts.schedule(this);
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFY);
+        voice = new TextToSpeech(this, status -> voiceReady = status == TextToSpeech.SUCCESS);
+        if (!prefs.isWelcomed() && state == null) startActivity(new Intent(this, WelcomeActivity.class));
 
         click(R.id.refresh, this::refresh);
         click(R.id.time, () -> new TimePickerDialog(this, (v, h, m) -> {
@@ -53,8 +57,9 @@ public class MainActivity extends Activity {
         }, prefs.hour(), prefs.minute(), false).show());
         click(R.id.save_place, this::searchPlace);
         click(R.id.gps, this::useLocation);
-        click(R.id.ai_setup, this::aiSetup);
-        click(R.id.ask, this::ask);
+        click(R.id.ai_setup, () -> startActivity(new Intent(this, WelcomeActivity.class)));
+        click(R.id.speak, this::listen);
+        click(R.id.ask, this::askTyped);
         click(R.id.test, () -> io.execute(() -> {
             if (!Alerts.check(getApplicationContext(), 15000, 20000)) toast("Could not load the forecast. Check your internet.");
         }));
@@ -63,12 +68,19 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        // After setup, so the permission box never appears on top of the setup page.
+        if (Build.VERSION.SDK_INT >= 33 && prefs.isWelcomed() && !askedNotify
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askedNotify = true;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, ASK_NOTIFY);
+        }
         labels();
         refresh();
     }
 
     @Override protected void onDestroy() {
         io.shutdown();
+        voice.shutdown();
         super.onDestroy();
     }
 
@@ -81,7 +93,7 @@ public class MainActivity extends Activity {
         String t = LocalTime.of(prefs.hour(), prefs.minute()).format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH));
         text(R.id.time, "Daily alert: " + t + " (tap to change)");
         text(R.id.place_now, "Place: " + prefs.place());
-        text(R.id.ai_setup, prefs.key().isEmpty() ? "AI setup" : "AI is on (tap to change)");
+        text(R.id.ai_setup, prefs.key().isEmpty() ? "Set up AI with Google" : "AI is on (tap to change)");
         findViewById(R.id.fix).setVisibility(notifyOk() && batteryOk() ? View.GONE : View.VISIBLE);
         text(R.id.fix, notifyOk() ? "Allow alerts when the phone sleeps" : "Notifications are off. Tap to turn on");
     }
@@ -119,7 +131,7 @@ public class MainActivity extends Activity {
         text(R.id.title, f.title());
         text(R.id.advice, f.advice());
         text(R.id.hours, f.table());
-        findViewById(R.id.card).setBackgroundResource(f.rain() ? R.drawable.card_rain : R.drawable.card_dry);
+        ((TextView) findViewById(R.id.title)).setTextColor(getColor(f.rain() ? R.color.red_dark : R.color.blue));
     }
 
     private void setPlace(String name, double lat, double lon) {
@@ -173,54 +185,61 @@ public class MainActivity extends Activity {
         labels();
     }
 
-    /** The key is typed as dots in a pop-up, and a saved key is never shown again. */
-    void aiSetup() {
-        EditText box = new EditText(this);
-        box.setHint("Paste your Google AI Studio key");
-        box.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        box.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        FrameLayout frame = new FrameLayout(this);
-        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
-        frame.setPadding(pad, pad / 2, pad, 0);
-        frame.addView(box);
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("AI setup").setView(frame)
-                .setMessage(prefs.key().isEmpty() ? "The key stays hidden, and is saved only on this phone."
-                        : "A key is already saved and hidden. Paste a new one to replace it.")
-                .setPositiveButton("Save", (d, w) -> saveKey(box.getText().toString().trim()))
-                .setNegativeButton("Cancel", null);
-        if (!prefs.key().isEmpty()) b.setNeutralButton("Remove key", (d, w) -> { prefs.key(""); labels(); });
-        b.show();
+    private void listen() {
+        if (prefs.key().isEmpty()) { startActivity(new Intent(this, WelcomeActivity.class)); return; }
+        if (voice != null) voice.stop();
+        try {
+            startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask about the rain"), SPEAK);
+        } catch (ActivityNotFoundException e) { toast("Voice typing is not on this phone. Install the Google app, or type."); }
     }
 
-    private void saveKey(String key) {
-        if (key.isEmpty()) return;
-        toast("Checking the key…");
-        io.execute(() -> {
-            try {
-                Net.gemini(key, "Reply with OK", 20000);
-            } catch (Net.HttpError e) {
-                if (e.code != 429 && e.code < 500) { toast("Key not accepted: " + e.getMessage()); return; }
-            } catch (Exception e) { toast("Could not check the key. Check your internet."); return; }
-            prefs.key(key);
-            runOnUiThread(this::labels);
-            toast("Key saved");
-        });
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request != SPEAK || result != RESULT_OK || data == null) return;
+        ArrayList<String> said = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+        if (said != null && !said.isEmpty()) ask(said.get(0), true);
     }
 
-    private void ask() {
+    private void askTyped() {
         String q = typed(R.id.question);
-        Forecast f = forecast;
         if (q.isEmpty()) return;
-        if (prefs.key().isEmpty()) { toast("Tap AI setup first."); return; }
-        if (f == null) { toast("Load the forecast first."); return; }
-        text(R.id.reply, "Thinking…");
+        if (prefs.key().isEmpty()) { startActivity(new Intent(this, WelcomeActivity.class)); return; }
+        ((EditText) findViewById(R.id.question)).setText("");
+        ask(q, false);
+    }
+
+    /** Spoken questions get a spoken answer; typed ones stay silent. */
+    private void ask(String q, boolean aloud) {
+        String before = String.join("\n", talk);
+        showTalk("You: " + q + "\n\nAI: Thinking…");
         io.execute(() -> {
             String a;
-            try { a = Net.gemini(prefs.key(), Net.questionPrompt(f, q), 30000); }
-            catch (Net.HttpError e) { a = "AI error: " + e.getMessage(); }
-            catch (Exception e) { a = "Could not reach the AI. Check your internet."; }
+            boolean ok = false;
+            try {
+                // Loaded here because the voice screen may have just reloaded the page.
+                Forecast f = forecast != null ? forecast : Net.forecast(prefs.lat(), prefs.lon(), prefs.place(), 15000);
+                a = Net.gemini(prefs.key(), Net.questionPrompt(f, before, q), 30000);
+                ok = true;
+            } catch (Net.HttpError e) { a = "Error: " + e.getMessage(); }
+            catch (Exception e) { a = "Could not connect. Check your internet."; }
             String answer = a;
-            runOnUiThread(() -> text(R.id.reply, answer));
+            boolean good = ok;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                if (good) {
+                    talk.add("You: " + q);
+                    talk.add("AI: " + answer);
+                    while (talk.size() > 8) talk.remove(0);
+                }
+                showTalk("You: " + q + "\n\nAI: " + answer);
+                if (aloud && voiceReady) voice.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "answer");
+            });
         });
+    }
+
+    private void showTalk(String s) {
+        text(R.id.reply, s);
+        findViewById(R.id.reply).setVisibility(View.VISIBLE);
     }
 }

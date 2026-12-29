@@ -107,8 +107,10 @@ final class Net {
                 + "Do not change the decision, and use only the numbers above.";
     }
 
-    static String questionPrompt(Forecast f, String question) {
-        return context(f) + "Answer this question in simple English, at most 60 words, no markdown, using only the "
-                + "forecast above. If it does not cover the question, say so.\nQuestion: " + question;
+    static String questionPrompt(Forecast f, String before, String question) {
+        return context(f) + "You are the Rain alert assistant, talking with a person who chooses between bike and car. "
+                + "Your answer may be read aloud: at most 60 simple words, no markdown, no emoji, in the language of the "
+                + "question. For weather use only the forecast above, and say so if it does not cover the question.\n"
+                + (before.isEmpty() ? "" : "Conversation so far:\n" + before + "\n") + "Question: " + question;
     }
 }

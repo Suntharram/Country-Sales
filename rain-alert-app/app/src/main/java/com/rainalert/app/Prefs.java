@@ -11,6 +11,10 @@ final class Prefs {
 
     String key() { return p.getString("key", ""); }
     void key(String v) { p.edit().putString("key", v).apply(); }
+    String account() { return p.getString("account", ""); }
+    void account(String v) { p.edit().putString("account", v).apply(); }
+    boolean isWelcomed() { return p.getBoolean("welcomed", false) || !key().isEmpty(); }
+    void welcomed() { p.edit().putBoolean("welcomed", true).apply(); }
     int hour() { return p.getInt("hour", 8); }
     int minute() { return p.getInt("minute", 0); }
     void time(int h, int m) { p.edit().putInt("hour", h).putInt("minute", m).apply(); }

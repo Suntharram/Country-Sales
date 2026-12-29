@@ -100,4 +100,21 @@ public class AppTest {
         new java.io.File("build").mkdirs();
         try (FileOutputStream o = new FileOutputStream("build/screen.png")) { b.compress(Bitmap.CompressFormat.PNG, 90, o); }
     }
+
+    @Test public void savedKeyIsNeverShown() {
+        new Prefs(RuntimeEnvironment.getApplication()).key("SECRET123");
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).create().start().resume().visible().get();
+        a.aiSetup();
+        View dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestDialog().getWindow().getDecorView();
+        assertTrue(texts(dialog).contains("already saved and hidden"));
+        assertFalse((texts(dialog) + texts(a.getWindow().getDecorView())).contains("SECRET123"));
+        assertTrue(texts(a.getWindow().getDecorView()).contains("AI is on"));
+    }
+
+    private static String texts(View v) {
+        StringBuilder s = new StringBuilder();
+        if (v instanceof android.widget.TextView) s.append(((android.widget.TextView) v).getText()).append('\n');
+        if (v instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) v).getChildCount(); i++) s.append(texts(((ViewGroup) v).getChildAt(i)));
+        return s.toString();
+    }
 }

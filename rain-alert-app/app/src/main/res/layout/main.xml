@@ -19,9 +19,7 @@
 <EditText android:id="@+id/place" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:hint="Type your area, e.g. Tambaram" android:inputType="textCapWords" android:importantForAutofill="no"/>
 <Button android:id="@+id/save_place" style="@style/Btn" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Set this place"/>
 <Button android:id="@+id/gps" style="@style/Btn" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Use my current location"/>
-<TextView android:id="@+id/key_now" style="@style/Body" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp"/>
-<EditText android:id="@+id/key" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp" android:hint="Paste your Google AI Studio key" android:inputType="textPassword" android:importantForAutofill="no"/>
-<Button android:id="@+id/save_key" style="@style/Btn" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Save key"/>
+<Button android:id="@+id/ai_setup" style="@style/Btn" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="AI setup"/>
 <TextView  style="@style/Body" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="24dp" android:textSize="13sp" android:text="Weather data by Open-Meteo.com. AI by Google Gemini. A forecast can miss a sudden shower."/>
 </LinearLayout>
 </ScrollView>

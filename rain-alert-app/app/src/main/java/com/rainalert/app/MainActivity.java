@@ -2,6 +2,7 @@ package com.rainalert.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.app.TimePickerDialog;
 import android.content.Intent;
@@ -14,8 +15,10 @@ import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.InputType;
 import android.view.View;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -50,7 +53,7 @@ public class MainActivity extends Activity {
         }, prefs.hour(), prefs.minute(), false).show());
         click(R.id.save_place, this::searchPlace);
         click(R.id.gps, this::useLocation);
-        click(R.id.save_key, this::saveKey);
+        click(R.id.ai_setup, this::aiSetup);
         click(R.id.ask, this::ask);
         click(R.id.test, () -> io.execute(() -> {
             if (!Alerts.check(getApplicationContext(), 15000, 20000)) toast("Could not load the forecast. Check your internet.");
@@ -78,8 +81,7 @@ public class MainActivity extends Activity {
         String t = LocalTime.of(prefs.hour(), prefs.minute()).format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH));
         text(R.id.time, "Daily alert: " + t + " (tap to change)");
         text(R.id.place_now, "Place: " + prefs.place());
-        text(R.id.key_now, prefs.key().isEmpty() ? "No key saved. Alerts still work, without AI wording."
-                : "Key saved on this phone.");
+        text(R.id.ai_setup, prefs.key().isEmpty() ? "AI setup" : "AI is on (tap to change)");
         findViewById(R.id.fix).setVisibility(notifyOk() && batteryOk() ? View.GONE : View.VISIBLE);
         text(R.id.fix, notifyOk() ? "Allow alerts when the phone sleeps" : "Notifications are off. Tap to turn on");
     }
@@ -171,8 +173,26 @@ public class MainActivity extends Activity {
         labels();
     }
 
-    private void saveKey() {
-        String key = typed(R.id.key);
+    /** The key is typed as dots in a pop-up, and a saved key is never shown again. */
+    void aiSetup() {
+        EditText box = new EditText(this);
+        box.setHint("Paste your Google AI Studio key");
+        box.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        FrameLayout frame = new FrameLayout(this);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        frame.setPadding(pad, pad / 2, pad, 0);
+        frame.addView(box);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("AI setup").setView(frame)
+                .setMessage(prefs.key().isEmpty() ? "The key stays hidden, and is saved only on this phone."
+                        : "A key is already saved and hidden. Paste a new one to replace it.")
+                .setPositiveButton("Save", (d, w) -> saveKey(box.getText().toString().trim()))
+                .setNegativeButton("Cancel", null);
+        if (!prefs.key().isEmpty()) b.setNeutralButton("Remove key", (d, w) -> { prefs.key(""); labels(); });
+        b.show();
+    }
+
+    private void saveKey(String key) {
         if (key.isEmpty()) return;
         toast("Checking the key…");
         io.execute(() -> {
@@ -182,7 +202,7 @@ public class MainActivity extends Activity {
                 if (e.code != 429 && e.code < 500) { toast("Key not accepted: " + e.getMessage()); return; }
             } catch (Exception e) { toast("Could not check the key. Check your internet."); return; }
             prefs.key(key);
-            runOnUiThread(() -> { ((EditText) findViewById(R.id.key)).setText(""); labels(); });
+            runOnUiThread(this::labels);
             toast("Key saved");
         });
     }
@@ -191,7 +211,7 @@ public class MainActivity extends Activity {
         String q = typed(R.id.question);
         Forecast f = forecast;
         if (q.isEmpty()) return;
-        if (prefs.key().isEmpty()) { toast("Save your AI Studio key first."); return; }
+        if (prefs.key().isEmpty()) { toast("Tap AI setup first."); return; }
         if (f == null) { toast("Load the forecast first."); return; }
         text(R.id.reply, "Thinking…");
         io.execute(() -> {

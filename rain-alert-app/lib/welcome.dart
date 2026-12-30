@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
+import 'logo.dart';
 import 'phone.dart';
 
 class WelcomeScreen extends StatefulWidget {
@@ -65,6 +66,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                           const Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              UmbrellaLogo(size: 60),
+                              SizedBox(height: 14),
                               Text(
                                 'Know before\nit rains',
                                 style: TextStyle(

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
+import 'logo.dart';
 import 'phone.dart';
 
 /// The last alert, full screen. Opens from the notification.
@@ -42,7 +43,10 @@ class _AlertScreenState extends State<AlertScreen> {
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [const Text('Rain alert', style: rowTitle), Text(alert['time'], style: rowTitle)],
+                children: [
+                  const Row(spacing: 10, children: [UmbrellaLogo(size: 40), Text('Rain alert', style: rowTitle)]),
+                  Text(alert['time'], style: rowTitle),
+                ],
               ),
               const SizedBox(height: 14),
               Expanded(

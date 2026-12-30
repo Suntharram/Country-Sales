@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
+import 'logo.dart';
 import 'phone.dart';
 import 'welcome.dart';
 
@@ -133,6 +134,10 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                     },
                   ),
                 ]),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: Column(spacing: 8, children: [UmbrellaLogo(size: 72), Text('Rain alert', style: rowTitle)]),
+                ),
               ],
             ),
           ],

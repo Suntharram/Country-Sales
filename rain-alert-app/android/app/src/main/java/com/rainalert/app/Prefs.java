@@ -18,6 +18,8 @@ final class Prefs {
     }
 
     static final String HERE = "here", HOME = "home", WORK = "work";
+    /** A place the person wants to drive through on the way to work. */
+    static final String VIA = "via";
     final SharedPreferences p;
 
     Prefs(Context c) { p = c.getSharedPreferences("settings", Context.MODE_PRIVATE); }
@@ -68,7 +70,7 @@ final class Prefs {
         JSONObject o = new JSONObject().put("welcomed", welcomed()).put("hour", hour()).put("minute", minute())
                 .put("lead", lead()).put("level", level()).put("language", language()).put("speak", speak())
                 .put("quiet", quiet()).put("from", from()).put("until", until()).put("cloudy_car", cloudyMeansCar()).put("hasKey", !key().isEmpty()).put("account", account());
-        for (String id : new String[]{HERE, HOME, WORK}) {
+        for (String id : new String[]{HERE, HOME, WORK, VIA}) {
             Place at = place(id);
             o.put(id, at == null ? "" : at.name).put(id + "_on", on(id));
             if (at != null) o.put(id + "_lat", at.lat).put(id + "_lon", at.lon);

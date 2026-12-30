@@ -26,9 +26,9 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   }
 
   Future<bool> _location() async {
-    final ok = await Phone.useLocation();
-    if (!ok && mounted) toast(context, 'Location not available. Turn it on, or choose an area.');
-    return ok;
+    final problem = await Phone.useLocation();
+    if (problem != null && mounted) toast(context, problem);
+    return problem == null;
   }
 
   @override

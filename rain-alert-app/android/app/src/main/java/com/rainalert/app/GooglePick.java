@@ -1,14 +1,19 @@
 package com.rainalert.app;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.ViewGroup;
+import android.webkit.GeolocationPermissions;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -20,11 +25,14 @@ import android.widget.Toast;
 /** Google Maps' own website inside the app. Tapping a place there brings its name and position straight back. */
 public class GooglePick extends Activity {
     private static final int NAVY = 0xFF17324D, YELLOW = 0xFFFFC83D;
+    /** The person wants the app's own map instead, or Google's page did not open. */
+    static final int OTHER = RESULT_FIRST_USER;
     private final Handler wait = new Handler(Looper.getMainLooper());
-    private WebView web;
+    WebView web;
 
     static Uri search(String query, Prefs.Place near) {
-        return Uri.parse("https://www.google.com/maps/search/" + Uri.encode(query) + "/@" + near.lat + "," + near.lon + ",12z?hl=en");
+        String at = "@" + near.lat + "," + near.lon;
+        return Uri.parse("https://www.google.com/maps/" + (query.isEmpty() ? at + ",15z" : "search/" + Uri.encode(query) + "/" + at + ",12z") + "?hl=en");
     }
 
     /** Only Google's own secure pages, and nothing that would leave the app. */
@@ -48,12 +56,32 @@ public class GooglePick extends Activity {
         help.setTextColor(0xFFFFFFFF);
         help.setTextSize(18);
         help.setPadding(pad, pad, pad, pad);
-        page.addView(help);
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(help, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView other = new TextView(this);
+        other.setText("Other map");
+        other.setTextColor(YELLOW);
+        other.setTextSize(16);
+        other.setPadding(pad, pad, pad, pad);
+        other.setOnClickListener(v -> { setResult(OTHER); finish(); });
+        top.addView(other);
+        page.addView(top);
 
         web = new WebView(this);
         web.getSettings().setJavaScriptEnabled(true); // Google Maps does not work without it
         web.getSettings().setDomStorageEnabled(true);
+        web.getSettings().setGeolocationEnabled(true);
+        web.setWebChromeClient(new WebChromeClient() { // Google's own "my location" button
+            @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback answer) {
+                answer.invoke(origin, allowed(Uri.parse(origin))
+                        && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED, false);
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (r.isForMainFrame()) { setResult(OTHER); finish(); }
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 if (allowed(u)) return false;

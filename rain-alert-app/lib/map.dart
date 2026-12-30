@@ -5,9 +5,25 @@ import 'package:material_ui/material_ui.dart';
 import 'design.dart';
 import 'phone.dart';
 
-/// Opens the map to choose 'here', 'home' or 'work'. True when a place was saved.
-Future<bool> choosePlace(BuildContext context, String id) async =>
-    await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => MapScreen(id: id))) ?? false;
+const _titles = {'home': 'Home', 'work': 'Work', 'here': 'My area', 'via': 'Way to work'};
+
+/// Opens Google Maps to choose 'here', 'home', 'work' or 'via'. True when a place was saved.
+Future<bool> choosePlace(BuildContext context, String id) async {
+  _MapScreenState._lastId = id == 'via' ? 'work' : id; // where a place shared from Google Maps should go
+  try {
+    final place = await Phone.googlePick('');
+    if (place == null || !context.mounted) return false;
+    if (place['other'] != true) {
+      await Phone.savePlace(id, place['name'], (place['lat'] as num).toDouble(), (place['lon'] as num).toDouble());
+      if (context.mounted) toast(context, '${_titles[id]} saved${place['name'] == '' ? '' : ': ${place['name']}'}');
+      return true;
+    }
+  } catch (e) {
+    if (context.mounted) toast(context, errorText(e));
+  }
+  if (!context.mounted) return false;
+  return await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => MapScreen(id: id))) ?? false;
+}
 
 /// Search, move the map under the pin, or tap a place on Google Maps.
 class MapScreen extends StatefulWidget {
@@ -27,7 +43,7 @@ class _MapScreenState extends State<MapScreen> {
   final _search = TextEditingController();
   static String _lastId = 'home'; // so a place shared back from Google Maps lands where it was wanted
 
-  late String _id = _lastId = widget.id ?? _lastId;
+  late String _id = widget.id ?? _lastId;
   LatLng? _start;
   String _name = '';
   List<Map<String, dynamic>> _found = [];
@@ -99,14 +115,14 @@ class _MapScreenState extends State<MapScreen> {
   /// Google Maps inside the app: tapping a place there puts the pin on it.
   Future<void> _pick() async {
     final place = await Phone.googlePick(_search.text.trim());
-    if (mounted && place != null) _show(place);
+    if (mounted && place != null && place['other'] != true) _show(place);
   }
 
   Future<void> _locate() => _try(() async {
         final at = await Phone.whereAmI();
         if (!mounted) return;
         at == null
-            ? toast(context, 'Location not available. Turn on location.')
+            ? toast(context, 'Location not found. Allow it for Rain alert and turn it on.')
             : _show({'name': '', 'lat': at[0], 'lon': at[1]});
       });
 
@@ -140,8 +156,6 @@ class _MapScreenState extends State<MapScreen> {
     );
     if (go == true) await Phone.openGoogleMaps(_search.text.trim());
   }
-
-  static const _titles = {'home': 'Home', 'work': 'Work', 'here': 'My area'};
 
   @override
   Widget build(BuildContext context) {
@@ -272,7 +286,7 @@ class _MapScreenState extends State<MapScreen> {
               Row(
                 spacing: 8,
                 children: [
-                  for (final id in _titles.keys)
+                  for (final id in const ['home', 'work', 'here'])
                     Expanded(
                       child: ChoiceChip(
                         label: SizedBox(width: double.infinity, child: Text(_titles[id]!, textAlign: TextAlign.center)),

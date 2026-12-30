@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'design.dart';
 import 'map.dart';
 import 'phone.dart';
+import 'road_map.dart';
 import 'sun.dart';
 
 typedef Json = Map<String, dynamic>;
@@ -31,6 +32,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     Phone.askNotifications();
     _load();
+    _follow();
   }
 
   @override
@@ -41,7 +43,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _load();
+    if (state != AppLifecycleState.resumed) return;
+    _load();
+    _follow();
+  }
+
+  Future<void> _follow() async {
+    try {
+      if (await Phone.followLocation() && mounted) _load();
+    } catch (_) {} // the last known place stays
   }
 
   Future<void> _load() async {
@@ -101,6 +111,52 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _load();
   }
 
+  /// The phone's own location, or a place on Google Maps.
+  Future<void> _setHere() async {
+    final mine = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 12,
+            children: [
+              PillButton(
+                label: 'Use my location',
+                background: C.yellow,
+                foreground: C.navy,
+                onTap: () => Navigator.pop(context, true),
+              ),
+              OutlinePill(label: 'Choose on Google Maps', onTap: () => Navigator.pop(context, false)),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (mine == null || !mounted) return;
+    if (!mine) return _setPlace('here');
+    toast(context, 'Finding your location…');
+    String? problem;
+    try {
+      problem = await Phone.useLocation();
+    } catch (e) {
+      problem = errorText(e);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    if (problem != null) toast(context, problem);
+    _load();
+  }
+
+  Future<void> _removeVia() async {
+    setState(() => _roads = null);
+    await Phone.removeVia();
+    _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = _state, here = _here;
@@ -117,7 +173,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   forecast: here,
                   trip: _trip,
                   error: _error,
-                  onPlace: () => _setPlace('here'),
+                  onPlace: _setHere,
                   onSettings: () => _open('/settings'),
                 ),
                 Padding(
@@ -127,7 +183,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     children: [
                       if (state != null && !(state['notifications'] && state['battery']))
                         _FixCard(notifications: state['notifications'], onDone: _load),
-                      if (state != null) _TripCard(trip: _trip, roads: _roads, onRoad: _takeRoad, chosen: state['home'] != '' && state['work'] != ''),
+                      if (state != null)
+                        _TripCard(
+                          trip: _trip,
+                          roads: _roads,
+                          onRoad: _takeRoad,
+                          onAdd: () => _setPlace('via'),
+                          onRemove: _removeVia,
+                          chosen: state['home'] != '' && state['work'] != '',
+                        ),
                       _TalkCard(onTap: () => _open(state?['hasKey'] == true ? '/ai' : '/ai-setup')),
                       if (here != null) _NextCard(slots: here['next']),
                       if (here != null) _TodayCard(hours: here['hours']),
@@ -362,17 +426,26 @@ class _FixCard extends StatelessWidget {
 
 /// Home, the road and Work, with the car or bike decision.
 class _TripCard extends StatelessWidget {
-  const _TripCard({required this.trip, required this.roads, required this.onRoad, required this.chosen});
+  const _TripCard({
+    required this.trip,
+    required this.roads,
+    required this.onRoad,
+    required this.onAdd,
+    required this.onRemove,
+    required this.chosen,
+  });
 
   final Json? trip;
   final Json? roads;
   final void Function(int) onRoad;
+  final VoidCallback onAdd;
+  final VoidCallback onRemove;
   final bool chosen;
 
   static const _looks = [
     (Icons.wb_sunny_rounded, C.amber, 'Dry'),
     (Icons.cloud_rounded, C.cloudDark, 'Cloudy'),
-    (Icons.water_drop_rounded, C.blue, 'Rain'),
+    (Icons.water_drop_rounded, C.blue, 'Wet'),
   ];
 
   @override
@@ -432,13 +505,21 @@ class _TripCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
-          if ((roads!['routes'] as List).length > 1) ...[
-            const Text('Which road do you take?', style: rowTitle),
-            const SizedBox(height: 8),
-            for (final (i, r) in (roads!['routes'] as List).indexed) _road(i, r),
-            const SizedBox(height: 8),
-          ],
+          RoadMap(routes: roads!['routes'], chosen: roads!['chosen']),
+          const SizedBox(height: 14),
+          const Text('Which road do you take?', style: rowTitle),
+          const SizedBox(height: 8),
+          for (final (i, r) in (roads!['routes'] as List).indexed) _road(i, r),
+          TextButton.icon(
+            onPressed: onAdd,
+            style: TextButton.styleFrom(foregroundColor: C.navy),
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('I go through another place', style: TextStyle(fontSize: 15)),
+          ),
+          const SizedBox(height: 4),
           for (final (i, s) in stops.indexed) _stop(s, i == 0, i == stops.length - 1),
+          const SizedBox(height: 10),
+          const OutlinePill(label: 'Live traffic in Google Maps', onTap: Phone.directions),
         ],
       ),
     );
@@ -478,6 +559,8 @@ class _TripCard extends StatelessWidget {
                   Icon(icon, size: 22, color: on && r['state'] == 0 ? C.navy : (on ? C.navyLight : color)),
                   const SizedBox(width: 6),
                   Text(word, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  if (r['mine'] == true)
+                    IconButton(tooltip: 'Remove this road', onPressed: onRemove, icon: const Icon(Icons.close_rounded, size: 20)),
                 ],
               ),
             ),
@@ -564,8 +647,53 @@ class _NextCard extends StatelessWidget {
 
   static Color _color(double v) => v > .55 ? C.navy : (v > .09 ? C.blue : const Color(0xFFD5E0E9));
 
+  /// Half an hour in each box, with a wide-awake sun.
+  Widget _sunny() => AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Next 3 hours', style: cardTitle),
+                Text('No rain', style: TextStyle(fontSize: 14, color: C.muted)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            GridView.count(
+              crossAxisCount: 3,
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 1.05,
+              children: [
+                for (var i = 0; i < slots.length; i += 2)
+                  Container(
+                    decoration: BoxDecoration(color: const Color(0xFFFFF4D6), borderRadius: BorderRadius.circular(18)),
+                    padding: const EdgeInsets.all(6),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(
+                        spacing: 4,
+                        children: [
+                          SunFace(size: 56, shift: i * .13 % 1),
+                          Text(slots[i]['time'], style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      );
+
   @override
-  Widget build(BuildContext context) => AppCard(
+  Widget build(BuildContext context) => slots.every((s) => (s['mm'] as num) < .05) ? _sunny() : _chart();
+
+  Widget _chart() => AppCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -584,14 +712,16 @@ class _NextCard extends StatelessWidget {
                 children: [
                   for (final s in slots)
                     Expanded(
-                      child: Container(
-                        height: 84 * _strength(s['mm']),
-                        margin: const EdgeInsets.symmetric(horizontal: 3),
-                        decoration: BoxDecoration(
-                          color: _color(_strength(s['mm'])),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                      ),
+                      child: (s['mm'] as num) < .05
+                          ? const Center(child: SunFace(size: 24))
+                          : Container(
+                              height: 84 * _strength(s['mm']),
+                              margin: const EdgeInsets.symmetric(horizontal: 3),
+                              decoration: BoxDecoration(
+                                color: _color(_strength(s['mm'])),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                            ),
                     ),
                 ],
               ),

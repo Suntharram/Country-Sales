@@ -11,11 +11,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.location.Location;
-import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.CancellationSignal;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
@@ -28,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Consumer;
 
 import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.FlutterEngine;
@@ -37,11 +34,11 @@ import io.flutter.plugin.common.MethodChannel;
 
 /** Bridge between the Flutter screens and the phone. */
 public class MainActivity extends FlutterActivity {
-    private static final int NOTIFY = 1, LOCATION = 2, SPEAK = 3, ACCOUNT = 4, PLACE = 5;
+    private static final int NOTIFY = 1, SPEAK = 3, ACCOUNT = 4, PLACE = 5; // 2 and 6 are in Where
+    private final Where where = new Where(this);
     private final ExecutorService io = Executors.newCachedThreadPool();
     private Prefs prefs;
     private MethodChannel channel;
-    private Consumer<Location> waitingLocation;
     private MethodChannel.Result waitingSpeech, waitingAccount, waitingPlace;
     private String placeName = "";
 
@@ -123,14 +120,21 @@ public class MainActivity extends FlutterActivity {
                 double lat = call.argument("lat"), lon = call.argument("lon");
                 String name = call.argument("name");
                 if (name.isEmpty()) try { name = Net.areaName(lat, lon); } catch (Exception e) { name = ""; }
-                prefs.place(call.argument("id"), name.isEmpty() ? "Pinned place" : name, lat, lon);
+                String id = call.argument("id");
+                prefs.place(id, name.isEmpty() ? "Pinned place" : name, lat, lon);
+                if (Prefs.HERE.equals(id)) prefs.p.edit().putBoolean("here_auto", false).apply(); // chosen by hand: keep it
+                else if (Prefs.VIA.equals(id)) prefs.p.edit().putInt("route", 9).apply(); // the added road is the last one
+                else prefs.p.edit().remove("via_place").putInt("route", 0).apply(); // a new trip starts with the quickest road
                 return null;
             }); break;
-            case "whereAmI": locate(l -> r.success(l == null ? null : new double[]{l.getLatitude(), l.getLongitude()})); break;
+            case "whereAmI": where.ask((result, l) -> r.success(l == null ? null : new double[]{l.getLatitude(), l.getLongitude()})); break;
             case "openGoogleMaps": openGoogleMaps(call.arguments()); r.success(null); break;
             case "googlePick": pick(GooglePick.search(call.arguments(), prefs.place(Prefs.HERE)), "", r); break;
             case "shared": shared(r); break;
-            case "useLocation": locate(l -> located(l, r)); break;
+            case "useLocation": useLocation(r); break;
+            case "followLocation": followLocation(r); break;
+            case "directions": directions(); r.success(null); break;
+            case "removeVia": prefs.p.edit().remove("via_place").putInt("route", 0).apply(); r.success(null); break;
             case "test": later(r, () -> check(true)); break;
             case "testAlarm": Alerts.alarm(this, Alerts.TEST, System.currentTimeMillis() + 60_000, true); r.success(null); break;
             case "snooze": Alerts.alarm(this, Alerts.SNOOZE, System.currentTimeMillis() + 600_000, true); r.success(null); break;
@@ -155,9 +159,14 @@ public class MainActivity extends FlutterActivity {
 
     private void state(MethodChannel.Result r) {
         try {
-            r.success(prefs.json().put("notifications", notificationsOk())
+            r.success(prefs.json().put("notifications", notificationsOk()).put("version", version())
                     .put("battery", getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())).toString());
         } catch (org.json.JSONException e) { r.error("failed", e.getMessage(), null); }
+    }
+
+    private String version() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (PackageManager.NameNotFoundException e) { return ""; }
     }
 
     private boolean notificationsOk() {
@@ -205,41 +214,34 @@ public class MainActivity extends FlutterActivity {
         }
     }
 
-    /** Gives the phone's position, or null, after asking for permission if needed. */
-    private void locate(Consumer<Location> then) {
-        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            if (waitingLocation != null) waitingLocation.accept(null);
-            waitingLocation = then;
-            requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION);
-            return;
-        }
-        LocationManager lm = getSystemService(LocationManager.class);
-        Location last = null;
-        for (String p : lm.getProviders(true)) {
-            try {
-                Location l = lm.getLastKnownLocation(p);
-                if (l != null && (last == null || l.getTime() > last.getTime())) last = l;
-            } catch (SecurityException ignored) { } // needs precise location, which the app does not ask for
-        }
-        Location known = last;
-        if (Build.VERSION.SDK_INT >= 30 && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER))
-            lm.getCurrentLocation(LocationManager.NETWORK_PROVIDER, new CancellationSignal(), getMainExecutor(),
-                    l -> then.accept(l != null ? l : known));
-        else then.accept(known);
+    /** Makes the phone's position the main place, under its area name. Answers how it went. */
+    private void useLocation(MethodChannel.Result r) {
+        where.ask((result, l) -> {
+            if (l == null) { r.success(result); return; }
+            later(r, () -> { here(l); return result; });
+        });
     }
 
-    private void located(Location l, MethodChannel.Result r) {
-        if (l != null) prefs.place(Prefs.HERE, "My location", l.getLatitude(), l.getLongitude());
-        r.success(l != null);
+    /** Once the phone's position is used, it is kept up to date. Answers whether the place moved. */
+    private void followLocation(MethodChannel.Result r) {
+        if (!prefs.p.getBoolean("here_auto", false)) { r.success(false); return; }
+        where.quietly((result, l) -> {
+            Prefs.Place old = prefs.place(Prefs.HERE);
+            if (l == null || Trip.km(new double[]{old.lat, old.lon}, new double[]{l.getLatitude(), l.getLongitude()}) < 1) r.success(false);
+            else later(r, () -> { here(l); return true; });
+        });
+    }
+
+    private void here(Location l) {
+        String name = "";
+        try { name = Net.areaName(l.getLatitude(), l.getLongitude()); } catch (Exception e) { android.util.Log.w("RainAlert", "No area name", e); }
+        prefs.place(Prefs.HERE, name.isEmpty() ? "My location" : name, l.getLatitude(), l.getLongitude());
+        prefs.p.edit().putBoolean("here_auto", true).apply();
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code != LOCATION || waitingLocation == null) return;
-        Consumer<Location> then = waitingLocation;
-        waitingLocation = null;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) locate(then);
-        else then.accept(null);
+        if (code == Where.PERMISSION) where.onPermission();
     }
 
     private static void answer(MethodChannel.Result r, Object v) { if (r != null) r.success(v); }
@@ -267,7 +269,7 @@ public class MainActivity extends FlutterActivity {
         if (text == null) { r.success(null); return; }
         io.execute(() -> {
             JSONObject found = null;
-            try { found = MapLink.resolve(text); } catch (Exception e) { android.util.Log.w("RainAlert", "Link not read", e); }
+            try { found = MapLink.resolve(text, prefs.place(Prefs.HERE)); } catch (Exception e) { android.util.Log.w("RainAlert", "Link not read", e); }
             String place = found == null ? null : found.toString(), url = MapLink.url(text), title = MapLink.title(text);
             runOnUiThread(() -> {
                 Uri page = url == null ? null : Uri.parse(url);
@@ -275,6 +277,16 @@ public class MainActivity extends FlutterActivity {
                 else r.success(place);
             });
         });
+    }
+
+    /** Google Maps with live traffic for the same trip. */
+    private void directions() {
+        Prefs.Place home = prefs.place(Prefs.HOME), work = prefs.place(Prefs.WORK), via = prefs.place(Prefs.VIA);
+        if (home == null || work == null) return;
+        Uri.Builder u = Uri.parse("https://www.google.com/maps/dir/?api=1&travelmode=driving").buildUpon()
+                .appendQueryParameter("origin", home.lat + "," + home.lon).appendQueryParameter("destination", work.lat + "," + work.lon);
+        if (via != null && prefs.route() == 9) u.appendQueryParameter("waypoints", via.lat + "," + via.lon);
+        open(new Intent(Intent.ACTION_VIEW, u.build()));
     }
 
     // ---- Voice, Google account and AI key
@@ -315,13 +327,15 @@ public class MainActivity extends FlutterActivity {
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         boolean ok = result == RESULT_OK && data != null;
-        if (request == SPEAK) {
+        if (request == Where.TURN_ON) where.onTurnedOn(result == RESULT_OK);
+        else if (request == SPEAK) {
             ArrayList<String> said = ok ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
             answer(waitingSpeech, said == null || said.isEmpty() ? null : said.get(0));
             waitingSpeech = null;
         } else if (request == PLACE) {
             String name = !ok ? "" : placeName.isEmpty() ? data.getStringExtra("name") : placeName;
-            answer(waitingPlace, ok ? new JSONObject(Map.of("name", name, "lat", data.getDoubleExtra("lat", 0),
+            if (result == GooglePick.OTHER) answer(waitingPlace, "{\"other\":true}");
+            else answer(waitingPlace, ok ? new JSONObject(Map.of("name", name, "lat", data.getDoubleExtra("lat", 0),
                     "lon", data.getDoubleExtra("lon", 0))).toString() : null);
             waitingPlace = null;
         } else if (request == ACCOUNT) {

@@ -12,6 +12,8 @@ late Map<String, dynamic> state;
 late Map<String, dynamic> forecast;
 Map<String, dynamic>? trip, otherRoad;
 final calls = <MethodCall>[];
+String located = 'ok';
+Map<String, dynamic>? picked;
 
 Map<String, dynamic> hour(String t, int chance, double mm) =>
     {'time': t, 'chance': chance, 'mm': mm, 'rainy': chance >= 40 || mm >= .5};
@@ -30,6 +32,8 @@ void main() {
 
   setUp(() {
     calls.clear();
+    located = 'ok';
+    picked = {'other': true};
     state = {
       'welcomed': true, 'hour': 8, 'minute': 0, 'lead': 30, 'level': 'Light', 'language': 'ta', 'speak': true, //
       'quiet': true, 'hasKey': true, 'account': '', 'here': 'Test town', 'home': 'Area A', 'work': '',
@@ -65,20 +69,24 @@ void main() {
             'title': '🌧️ 20 நிமிஷத்துல மழை வருது!', 'time': '2:55 PM', 'rain': true, //
             'body': 'Test town: மதியம் 3:15 மணிக்கு மிதமான மழை (80%), மாலை 5 மணி வரை. குடை எடுங்க, இல்ல இப்பவே கிளம்புங்க.',
           });
-        case 'test' || 'useLocation':
+        case 'test':
           return true;
+        case 'followLocation':
+          return false;
+        case 'useLocation':
+          return located;
         case 'trip':
           return trip == null
               ? null
               : jsonEncode({
                   'chosen': 0,
                   'routes': [
-                    {...trip!, 'minutes': 56, 'km': 17, 'via': 'Middle Town'},
-                    if (otherRoad != null) {...otherRoad!, 'minutes': 58, 'km': 18, 'via': 'Other Town'},
+                    {...trip!, 'minutes': 56, 'km': 17, 'via': 'Middle Town', 'line': [[13.0, 80.24], [12.95, 80.2], [12.92, 80.13]]},
+                    if (otherRoad != null) {...otherRoad!, 'minutes': 58, 'km': 18, 'via': 'Other Town', 'line': [[13.0, 80.24], [12.98, 80.17], [12.92, 80.13]]},
                   ],
                 });
         case 'googlePick':
-          return jsonEncode({'name': 'Google Office', 'lat': 12.97, 'lon': 80.23});
+          return jsonEncode(c.arguments == 'nothing' ? {'name': 'Google Office', 'lat': 12.97, 'lon': 80.23} : picked);
         case 'search' when c.arguments == 'nothing':
           return '[]';
         case 'search':
@@ -182,7 +190,7 @@ void main() {
   });
 
   Map<String, dynamic> stop(String name, int km, int state, [String time = '', int chance = 10]) =>
-      {'name': name, 'km': km, 'state': state, 'time': time, 'chance': chance};
+      {'name': name, 'km': km, 'state': state, 'time': time, 'chance': chance, 'lat': 13.0 - km / 220, 'lon': 80.24 - km / 160};
 
   testWidgets('trip says car when the road is wet, even if home is dry', (t) async {
     forecast.addAll({'rain': false, 'minutes': -1, 'line': '', 'vehicle': 'Take your bike.'});
@@ -196,7 +204,7 @@ void main() {
     await shot(t, '10-trip-car');
     expect(find.text('Take your car'), findsOneWidget);
     expect(find.text('Rain on your trip. Take your car.'), findsOneWidget); // the top of the screen agrees
-    expect(find.text('Rain 3 PM, 60%'), findsOneWidget);
+    expect(find.text('Wet 3 PM, 60%'), findsOneWidget);
     expect(find.text('On the way, 10 km'), findsOneWidget);
     expect(find.bySemanticsLabel('Tired sun behind a cloud'), findsOneWidget);
   });
@@ -213,14 +221,50 @@ void main() {
     };
     await open(t);
     await shot(t, '15-roads');
+    expect(find.bySemanticsLabel('Map of your roads'), findsOneWidget);
     expect(find.text('Take your car'), findsOneWidget);
     await t.ensureVisible(find.text('Via Other Town'));
     await t.pumpAndSettle();
     await t.tap(find.text('Via Other Town'));
     await t.pumpAndSettle();
+    await shot(t, '19-road-chosen');
     expect(state['route'], 1);
     expect(find.text('Take your bike'), findsOneWidget);
     expect(find.text('Other Town'), findsOneWidget);
+  });
+
+  testWidgets('a place tapped on Google Maps is saved at once', (t) async {
+    picked = {'name': 'Tapped Office', 'lat': 12.97, 'lon': 80.23};
+    await open(t);
+    await t.drag(find.byType(ListView), const Offset(0, -2000));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Work'));
+    await t.pumpAndSettle();
+    expect(state['work'], 'Tapped Office');
+    expect(find.text('Work saved: Tapped Office'), findsOneWidget);
+  });
+
+  testWidgets('my location says what to do when it fails', (t) async {
+    located = 'off';
+    await open(t);
+    await t.tap(find.text('Test town'));
+    await t.pumpAndSettle();
+    await shot(t, '17-location');
+    await t.tap(find.text('Use my location'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Location is off'), findsOneWidget);
+  });
+
+  testWidgets('dry hours show suns in boxes', (t) async {
+    for (final s in forecast['next']) {
+      s['mm'] = 0.0;
+    }
+    await open(t);
+    await t.scrollUntilVisible(find.text('Rest of today'), 200, scrollable: find.byType(Scrollable).first);
+    await t.pumpAndSettle();
+    await shot(t, '18-suns');
+    expect(find.text('No rain'), findsOneWidget);
+    expect(find.text('Rain strength'), findsNothing);
   });
 
   testWidgets('a name the small map does not know opens Google Maps', (t) async {

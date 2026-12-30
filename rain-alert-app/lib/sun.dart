@@ -211,3 +211,89 @@ class _ScenePainter extends CustomPainter {
   @override
   bool shouldRepaint(_ScenePainter old) => old.happy != happy || old.raining != raining;
 }
+
+/// A small smiling sun that opens its eyes, looks around and blinks.
+class SunFace extends StatefulWidget {
+  const SunFace({super.key, this.size = 40, this.shift = 0});
+
+  final double size;
+
+  /// 0 to 1, so that a row of suns does not blink all at once.
+  final double shift;
+
+  @override
+  State<SunFace> createState() => _SunFaceState();
+}
+
+class _SunFaceState extends State<SunFace> with SingleTickerProviderStateMixin {
+  late final _clock = AnimationController(vsync: this, duration: const Duration(seconds: 5));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _clock.stop();
+    } else if (!_clock.isAnimating) {
+      _clock.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _clock.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+        child: CustomPaint(size: Size.square(widget.size), painter: _FacePainter(_clock, widget.shift)),
+      );
+}
+
+class _FacePainter extends CustomPainter {
+  _FacePainter(this.clock, this.shift) : super(repaint: clock);
+
+  final Animation<double> clock;
+  final double shift;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.translate(size.width / 2, size.height / 2);
+    canvas.scale(size.width / 100);
+    final t = (clock.value + shift) % 1;
+    final rays = Paint()
+      ..color = C.amber
+      ..strokeWidth = 7
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 10; i++) {
+      final a = i * pi / 5 + clock.value * pi / 5;
+      canvas.drawLine(Offset(cos(a), sin(a)) * 37, Offset(cos(a), sin(a)) * 45, rays);
+    }
+    canvas.drawCircle(Offset.zero, 29, Paint()..color = C.yellow);
+    // Eyes stay open, except for a slow blink near the end of each round.
+    final open = t > .86 ? (1 - sin((t - .86) / .14 * pi)).clamp(.08, 1.0) : 1.0;
+    final look = sin(2 * pi * t) * 2;
+    for (final x in const [-10.0, 10.0]) {
+      final eye = Rect.fromCenter(center: Offset(x, -5), width: 14, height: 16 * open);
+      canvas.drawOval(eye, Paint()..color = Colors.white);
+      canvas.save();
+      canvas.clipPath(Path()..addOval(eye));
+      canvas.drawCircle(Offset(x + look, -4), 4.5, Paint()..color = C.navy);
+      canvas.restore();
+    }
+    canvas.drawArc(
+      const Rect.fromLTRB(-11, 1, 11, 17),
+      .15,
+      pi - .3,
+      false,
+      Paint()
+        ..color = C.navy
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.5
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_FacePainter old) => old.shift != shift;
+}

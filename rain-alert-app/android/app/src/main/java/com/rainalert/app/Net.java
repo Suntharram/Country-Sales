@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -35,7 +36,7 @@ final class Net {
         try {
             c.setConnectTimeout(timeoutMs);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "RainAlertApp/4.1");
+            c.setRequestProperty("User-Agent", "RainAlertApp/4.2");
             if (key != null) c.setRequestProperty("x-goog-api-key", key);
             if (body != null) {
                 c.setDoOutput(true);
@@ -112,19 +113,13 @@ final class Net {
         }
     }
 
-    /** Up to three ways to drive, the quickest first. The times are typical ones, without live traffic. */
-    static List<Trip.Route> roads(Prefs.Place a, Prefs.Place b, int timeoutMs) throws Exception {
+    /** Up to three ways to drive, the quickest first, then one through the extra place. The times are typical ones, without live traffic. */
+    static List<Trip.Route> roads(Prefs.Place a, Prefs.Place b, Prefs.Place via, int timeoutMs) throws Exception {
         List<Trip.Route> out = new ArrayList<>();
         try {
-            String ask = String.format(Locale.US, "{\"locations\":[{\"lat\":%.5f,\"lon\":%.5f},{\"lat\":%.5f,\"lon\":%.5f}],"
-                    + "\"costing\":\"auto\",\"alternates\":2,\"directions_type\":\"none\"}", a.lat, a.lon, b.lat, b.lon);
-            JSONObject r = new JSONObject(http("https://valhalla1.openstreetmap.de/route?json=" + URLEncoder.encode(ask, "UTF-8"), null, null, timeoutMs));
-            JSONArray more = r.optJSONArray("alternates");
-            for (int i = -1; i < (more == null ? 0 : more.length()); i++) {
-                JSONObject t = i < 0 ? r.getJSONObject("trip") : more.getJSONObject(i).getJSONObject("trip"), sum = t.getJSONObject("summary");
-                List<double[]> line = shape(t.getJSONArray("legs").getJSONObject(0).getString("shape"));
-                if (line.size() > 1) out.add(new Trip.Route((int) Math.round(sum.getDouble("time") / 60), sum.getDouble("length"), line));
-            }
+            out.addAll(valhalla(a, null, b, timeoutMs));
+            if (via != null) try { out.addAll(valhalla(a, via, b, timeoutMs)); }
+            catch (Exception e) { android.util.Log.w("RainAlert", "No road through " + via.name, e); }
         } catch (Exception e) { out.clear(); }
         if (out.isEmpty()) {
             JSONArray routes = new JSONObject(http(String.format(Locale.US, "https://router.project-osrm.org/route/v1/driving/%.5f,%.5f;%.5f,%.5f"
@@ -138,6 +133,26 @@ final class Net {
             }
         }
         if (out.isEmpty()) throw new IOException("No road");
+        return out;
+    }
+
+    private static List<Trip.Route> valhalla(Prefs.Place a, Prefs.Place via, Prefs.Place b, int timeoutMs) throws Exception {
+        String at = "{\"lat\":%.5f,\"lon\":%.5f%s}";
+        String ask = "{\"locations\":[" + String.format(Locale.US, at, a.lat, a.lon, "") + ","
+                + (via == null ? "" : String.format(Locale.US, at, via.lat, via.lon, ",\"type\":\"through\",\"radius\":300") + ",")
+                + String.format(Locale.US, at, b.lat, b.lon, "") + "],\"costing\":\"auto\",\"directions_type\":\"none\""
+                + (via == null ? ",\"alternates\":2}" : "}");
+        JSONObject r = new JSONObject(http("https://valhalla1.openstreetmap.de/route?json=" + URLEncoder.encode(ask, "UTF-8"), null, null, timeoutMs));
+        JSONArray more = r.optJSONArray("alternates");
+        List<Trip.Route> out = new ArrayList<>();
+        for (int i = -1; i < (more == null ? 0 : more.length()); i++) {
+            JSONObject t = i < 0 ? r.getJSONObject("trip") : more.getJSONObject(i).getJSONObject("trip"), sum = t.getJSONObject("summary");
+            List<double[]> line = shape(t.getJSONArray("legs").getJSONObject(0).getString("shape"));
+            if (line.size() < 2) continue;
+            Trip.Route road = new Trip.Route((int) Math.round(sum.getDouble("time") / 60), sum.getDouble("length"), line);
+            if (via != null) road.through = via.name;
+            out.add(road);
+        }
         return out;
     }
 
@@ -199,30 +214,21 @@ final class Net {
 
     private static final String MAP = "https://nominatim.openstreetmap.org/";
 
-    /** Places matching a typed name, best first: [{name, area, lat, lon}]. */
-    static JSONArray places(String query) throws Exception { return places(query, null); }
-
+    /** Places with that name within about 50 km, nearest first: [{name, area, lat, lon}]. Never another city's. */
     static JSONArray places(String query, Prefs.Place near) throws Exception {
-        String q = URLEncoder.encode(query, "UTF-8");
-        JSONArray out = new JSONArray(), found = new JSONArray();
-        String box = near == null ? "" : String.format(Locale.US, "&viewbox=%.2f,%.2f,%.2f,%.2f",
-                near.lon - .5, near.lat + .5, near.lon + .5, near.lat - .5);
-        try { found = new JSONArray(map("search?format=jsonv2&limit=6&accept-language=en" + box + "&q=" + q)); }
-        catch (Exception e) { if (near == null) throw e; }
+        JSONArray found = new JSONArray(map(String.format(Locale.US, "search?format=jsonv2&limit=8&bounded=1&accept-language=en"
+                + "&viewbox=%.2f,%.2f,%.2f,%.2f&q=%s", near.lon - .5, near.lat + .5, near.lon + .5, near.lat - .5, URLEncoder.encode(query, "UTF-8"))));
+        List<JSONObject> out = new ArrayList<>();
+        double[] here = {near.lat, near.lon};
         for (int i = 0; i < found.length(); i++) {
             JSONObject r = found.getJSONObject(i);
             String full = r.getString("display_name"), name = r.optString("name");
             if (name.isEmpty()) name = full.split(",")[0];
-            out.put(new JSONObject().put("name", name).put("area", full).put("lat", r.getDouble("lat")).put("lon", r.getDouble("lon")));
+            double lat = r.getDouble("lat"), lon = r.getDouble("lon"), km = Trip.km(here, new double[]{lat, lon});
+            out.add(new JSONObject().put("name", name).put("area", String.format(Locale.US, "%.1f km, %s", km, full)).put("lat", lat).put("lon", lon).put("km", km));
         }
-        if (out.length() > 0) return out;
-        found = new JSONObject(http("https://geocoding-api.open-meteo.com/v1/search?count=6&language=en&name=" + q, null, null, 12000)).optJSONArray("results");
-        for (int i = 0; found != null && i < found.length(); i++) {
-            JSONObject r = found.getJSONObject(i);
-            out.put(new JSONObject().put("name", r.getString("name")).put("area", r.optString("admin1") + ", " + r.optString("country"))
-                    .put("lat", r.getDouble("latitude")).put("lon", r.getDouble("longitude")));
-        }
-        return out;
+        out.sort(Comparator.comparingDouble(o -> o.optDouble("km")));
+        return new JSONArray(out);
     }
 
     /** The nearest named area. The official address is no help in Chennai: it gives wards and zones instead. */

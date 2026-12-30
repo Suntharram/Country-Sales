@@ -143,6 +143,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                     },
                   ),
                 ]),
+                Text('Rain alert ${s['version'] ?? ''}', style: rowNote),
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 10),
                   child: Column(spacing: 8, children: [UmbrellaLogo(size: 72), Text('Rain alert', style: rowTitle)]),

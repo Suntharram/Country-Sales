@@ -52,9 +52,9 @@ final class MapLink {
     static String title(String text) { return text.replaceAll("https?://\\S+", "").trim().split("\n")[0].trim(); }
 
     /** Null when the link does not say where it is; Google's own page then has to be opened. */
-    static JSONObject resolve(String text) throws Exception {
+    static JSONObject resolve(String text, Prefs.Place near) throws Exception {
         String url = url(text), title = title(text), linkName = "";
-        if (url == null) return title.isEmpty() ? null : Net.places(title).optJSONObject(0);
+        if (url == null) return title.isEmpty() ? null : Net.places(title, near).optJSONObject(0);
         double[] at = null;
         for (int hop = 0; hop < 6; hop++) {
             at = position(url);

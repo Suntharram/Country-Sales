@@ -48,14 +48,30 @@ class Phone {
       _channel.invokeMethod('savePlace', {'id': id, 'name': name, 'lat': lat, 'lon': lon});
   static Future<List<double>?> whereAmI() async =>
       (await _channel.invokeMethod<List<Object?>>('whereAmI'))?.cast<double>();
-  /// Google Maps inside the app; the place that was tapped there, or null.
+  /// Google Maps inside the app; the place that was tapped there, {other: true} for the app's own map, or null.
   static Future<Map<String, dynamic>?> googlePick(String query) async {
     final s = await _channel.invokeMethod<String>('googlePick', query);
     return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
   }
 
   static Future<void> openGoogleMaps(String query) => _channel.invokeMethod('openGoogleMaps', query);
-  static Future<bool> useLocation() async => await _channel.invokeMethod<bool>('useLocation') ?? false;
+
+  /// Asks for permission and to turn location on if needed. Null when it worked, else what to tell the person.
+  static Future<String?> useLocation() async => switch (await _channel.invokeMethod<String>('useLocation')) {
+        'ok' => null,
+        'denied' => 'Allow location for Rain alert, then try again.',
+        'blocked' => 'Tap Permissions, Location, then allow it. Then come back and try again.',
+        'off' => 'Location is off on your phone. Turn it on, then try again.',
+        _ => 'Your phone could not find its location yet. Try again near a window.',
+      };
+
+  /// Keeps the main place where the phone is, if that was chosen. True when it moved.
+  static Future<bool> followLocation() async => await _channel.invokeMethod<bool>('followLocation') ?? false;
+
+  /// The trip in Google Maps, with live traffic.
+  static Future<void> directions() => _channel.invokeMethod('directions');
+  static Future<void> removeVia() => _channel.invokeMethod('removeVia');
+
   static Future<bool> test() async => await _channel.invokeMethod<bool>('test') ?? false;
   static Future<void> testAlarm() => _channel.invokeMethod('testAlarm');
   static Future<void> snooze() => _channel.invokeMethod('snooze');

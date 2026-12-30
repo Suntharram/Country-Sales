@@ -219,6 +219,29 @@ public class RainTest {
         assertEquals("South", Trip.via(roads, 1));
     }
 
+    @Test public void atMostFiveAreasSpreadOut() {
+        List<double[]> line = List.of(new double[]{13, 80}, new double[]{13, 80.1});
+        List<Trip.Area> areas = new ArrayList<>();
+        for (int i = 1; i <= 9; i++) areas.add(new Trip.Area("A" + i, 13, 80 + i / 100.0, false));
+        List<Trip.Stop> s = Trip.stops(line, areas);
+        assertEquals(7, s.size());
+        for (int i = 1; i < s.size(); i++) assertTrue(s.get(i).km - s.get(i - 1).km < 3.5);
+    }
+
+    @Test public void tappedGooglePlaceComesBack() {
+        Intent open = new Intent(c, GooglePick.class).setData(GooglePick.search("", p.place(Prefs.HERE)));
+        GooglePick a = org.robolectric.Robolectric.buildActivity(GooglePick.class, open).create().get();
+        assertEquals("https://www.google.com/maps/@13.0827,80.2707,15z?hl=en", shadowOf(a.web).getLastLoadedUrl());
+        android.webkit.WebViewClient page = shadowOf(a.web).getWebViewClient();
+        page.doUpdateVisitedHistory(a.web, "https://www.google.com/maps/search/test", false);
+        assertFalse(a.isFinishing());
+        page.doUpdateVisitedHistory(a.web, "https://www.google.com/maps/place/Test+Office/@12.9,80.2,17z/data=!4m6!3m5!1s0x1:0x2!8m2!3d12.98!4d80.25", false);
+        assertTrue(a.isFinishing());
+        Intent back = shadowOf(a).getResultIntent();
+        assertEquals("Test Office", back.getStringExtra("name"));
+        assertEquals(12.98, back.getDoubleExtra("lat", 0), 1e-9);
+    }
+
     @Test public void routeLineIsUnpacked() {
         List<double[]> line = Net.shape("_izlhA~rlgdF_{geC~ywl@"); // the format's published example
         assertArrayEquals(new double[]{38.5, -120.2}, line.get(0), 1e-6);
@@ -240,7 +263,7 @@ public class RainTest {
         assertArrayEquals(new double[]{12.9, 80.2}, MapLink.position("https://maps.google.com/?q=12.9,80.2"), 1e-9);
         assertNull(MapLink.position("https://maps.app.goo.gl/abc"));
         assertEquals("Test Office", MapLink.name("https://www.google.com/maps/place/Test+Office/@12.9,80.2,17z"));
-        assertEquals("Test Office", MapLink.resolve("Test Office\nhttps://www.google.com/maps/@12.9,80.2,17z").getString("name"));
+        assertEquals("Test Office", MapLink.resolve("Test Office\nhttps://www.google.com/maps/@12.9,80.2,17z", p.place(Prefs.HERE)).getString("name"));
         assertEquals("Chennai", Net.area(new org.json.JSONObject("{\"address\":{\"neighbourhood\":\"Ward 174\",\"suburb\":\"Zone 13 Adyar\",\"city\":\"Chennai\"}}")));
     }
 

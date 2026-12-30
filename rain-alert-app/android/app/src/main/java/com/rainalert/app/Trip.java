@@ -23,8 +23,9 @@ final class Trip {
     static final double DROPS_MM = 0.1; // even light drops count on a bike
     /** How far from the road an area's centre, or a mall, may be to count as passed. */
     private static final double AREA_KM = 0.9, LANDMARK_KM = 0.3;
-    private static final double APART_KM = 0.6, END_KM = 0.8, GAP_KM = 5;
-    private static final int MAX_AREAS = 8;
+    private static final double APART_KM = 0.6, END_KM = 0.8, GAP_KM = 7;
+    /** Areas looked at, and areas shown. */
+    private static final int MAX_AREAS = 12, SHOWN = 5;
 
     static final class Stop {
         final Prefs.Place at; // name is "" until looked up
@@ -77,7 +78,8 @@ final class Trip {
         Words w = Words.trip(this);
         JSONArray list = new JSONArray();
         for (Stop s : stops) list.put(new JSONObject().put("name", s.at.name).put("km", Math.round(s.km)).put("state", s.state)
-                .put("time", s.when == null ? "" : Words.clock(s.when)).put("chance", s.chance));
+                .put("time", s.when == null ? "" : Words.clock(s.when)).put("chance", s.chance)
+                .put("lat", s.at.lat).put("lon", s.at.lon));
         return new JSONObject().put("car", car).put("state", worst().state).put("tomorrow", tomorrow).put("title", w.title("en"))
                 .put("vehicle", car ? "Take your car." : "Take your bike.").put("stops", list);
     }
@@ -90,6 +92,7 @@ final class Trip {
         final double km;
         final List<double[]> line; // latitude, longitude
         List<Stop> stops;
+        String through = ""; // the place the person added, if this road was made for it
 
         Route(int minutes, double km, List<double[]> line) { this.minutes = minutes; this.km = km; this.line = line; }
     }
@@ -106,7 +109,7 @@ final class Trip {
     static Trip load(Prefs p, int timeoutMs) throws Exception {
         Prefs.Place home = p.place(Prefs.HOME), work = p.place(Prefs.WORK);
         if (home == null || work == null) return null;
-        List<Route> all = roads(p, home, work, timeoutMs);
+        List<Route> all = roads(p, home, work, p.place(Prefs.VIA), timeoutMs);
         return check(p, List.of(all.get(Math.min(p.route(), all.size() - 1))), timeoutMs).get(0);
     }
 
@@ -114,11 +117,12 @@ final class Trip {
     static JSONObject all(Prefs p, int timeoutMs) throws Exception {
         Prefs.Place home = p.place(Prefs.HOME), work = p.place(Prefs.WORK);
         if (home == null || work == null) return null;
-        List<Route> roads = roads(p, home, work, timeoutMs);
+        List<Route> roads = roads(p, home, work, p.place(Prefs.VIA), timeoutMs);
         List<Trip> trips = check(p, roads, timeoutMs);
         JSONArray out = new JSONArray();
         for (int i = 0; i < roads.size(); i++) out.put(trips.get(i).json(p.language()).put("minutes", roads.get(i).minutes)
-                .put("km", Math.round(roads.get(i).km)).put("via", via(roads, i)));
+                .put("km", Math.round(roads.get(i).km)).put("via", via(roads, i)).put("mine", !roads.get(i).through.isEmpty())
+                .put("line", pack(roads.get(i).line)));
         return new JSONObject().put("chosen", Math.min(p.route(), roads.size() - 1)).put("routes", out);
     }
 
@@ -138,6 +142,7 @@ final class Trip {
     /** An area that only this road passes, nearest its middle, to tell the roads apart. */
     static String via(List<Route> roads, int index) {
         Route r = roads.get(index);
+        if (!r.through.isEmpty()) return r.through;
         String best = "";
         double bestScore = Double.MAX_VALUE;
         for (Stop s : r.stops.subList(1, r.stops.size() - 1)) {
@@ -149,19 +154,31 @@ final class Trip {
         return best;
     }
 
-    private static String key(Prefs.Place home, Prefs.Place work) {
-        return home.lat + "," + home.lon + ">" + work.lat + "," + work.lon;
+    private static String key(Prefs.Place home, Prefs.Place work, Prefs.Place via) {
+        return "4.2 " + home.lat + "," + home.lon + ">" + work.lat + "," + work.lon + (via == null ? "" : ">" + via.lat + "," + via.lon);
     }
 
-    private static synchronized List<Route> roads(Prefs p, Prefs.Place home, Prefs.Place work, int timeoutMs) throws JSONException {
+    /** Enough points to draw the road on a small map. */
+    private static JSONArray pack(List<double[]> line) throws JSONException {
+        JSONArray out = new JSONArray();
+        int step = Math.max(1, line.size() / 150);
+        for (int i = 0; i < line.size(); i++) if (i % step == 0 || i == line.size() - 1)
+            out.put(new JSONArray().put(Math.round(line.get(i)[0] * 1e5) / 1e5).put(Math.round(line.get(i)[1] * 1e5) / 1e5));
+        return out;
+    }
+
+    private static synchronized List<Route> roads(Prefs p, Prefs.Place home, Prefs.Place work, Prefs.Place via, int timeoutMs) throws JSONException {
         JSONObject saved = new JSONObject(p.p.getString("roads", "{}"));
-        boolean same = key(home, work).equals(saved.optString("key"));
+        boolean same = key(home, work, via).equals(saved.optString("key"));
         List<Route> roads = new ArrayList<>();
         if (same && saved.optBoolean("named")) {
             JSONArray a = saved.getJSONArray("routes");
             for (int i = 0; i < a.length(); i++) {
                 JSONObject r = a.getJSONObject(i);
-                Route route = new Route(r.getInt("minutes"), r.getDouble("km"), null);
+                Route route = new Route(r.getInt("minutes"), r.getDouble("km"), new ArrayList<>());
+                route.through = r.optString("through");
+                for (int j = 0; j < r.getJSONArray("line").length(); j++)
+                    route.line.add(new double[]{r.getJSONArray("line").getJSONArray(j).getDouble(0), r.getJSONArray("line").getJSONArray(j).getDouble(1)});
                 route.stops = new ArrayList<>();
                 for (int j = 0; j < r.getJSONArray("stops").length(); j++) {
                     JSONObject s = r.getJSONArray("stops").getJSONObject(j);
@@ -172,7 +189,7 @@ final class Trip {
         } else {
             boolean named = false;
             try {
-                roads = Net.roads(home, work, timeoutMs);
+                roads = Net.roads(home, work, via, timeoutMs);
             } catch (Exception e) { // no road service: a straight line still crosses the same sky
                 List<double[]> line = List.of(new double[]{home.lat, home.lon}, new double[]{work.lat, work.lon});
                 roads.add(new Route(0, km(line.get(0), line.get(1)), line));
@@ -182,7 +199,7 @@ final class Trip {
             catch (Exception e) { android.util.Log.w("RainAlert", "No area names yet", e); } // tried again next time
             for (Route r : roads) r.stops = stops(r.line, areas);
             // The backup road service gives no time; ask the better one again next time.
-            if (named && roads.get(0).minutes > 0) save(p, key(home, work), same, roads);
+            if (named && roads.get(0).minutes > 0) save(p, key(home, work, via), roads);
         }
         for (Route r : roads) {
             Stop last = r.stops.get(r.stops.size() - 1);
@@ -192,15 +209,15 @@ final class Trip {
         return roads;
     }
 
-    private static void save(Prefs p, String key, boolean same, List<Route> roads) throws JSONException {
+    private static void save(Prefs p, String key, List<Route> roads) throws JSONException {
         JSONArray routes = new JSONArray();
         for (Route r : roads) {
             JSONArray a = new JSONArray();
             for (Stop s : r.stops) a.put(new JSONObject().put("name", s.at.name).put("lat", s.at.lat).put("lon", s.at.lon).put("km", s.km));
-            routes.put(new JSONObject().put("minutes", r.minutes).put("km", r.km).put("stops", a));
+            routes.put(new JSONObject().put("minutes", r.minutes).put("km", r.km).put("through", r.through)
+                    .put("line", pack(r.line)).put("stops", a));
         }
-        p.p.edit().putString("roads", new JSONObject().put("key", key).put("named", true).put("routes", routes).toString())
-                .putInt("route", same ? p.route() : 0).apply(); // a new trip starts with the quickest road
+        p.p.edit().putString("roads", new JSONObject().put("key", key).put("named", true).put("routes", routes).toString()).apply();
     }
 
     /** Both ends, the areas the road really passes in driving order, and plain points where there is a long gap. */
@@ -242,10 +259,16 @@ final class Trip {
         double[] end = line.get(line.size() - 1);
         out.add(new Stop(new Prefs.Place("road", "", end[0], end[1]), total));
         out.sort(Comparator.comparingDouble(s -> s.km));
+        while (out.size() > SHOWN + 2) { // leave out the one with the closest neighbours, so the rest stay spread out
+            int drop = 1;
+            for (int i = 2; i < out.size() - 1; i++)
+                if (out.get(i + 1).km - out.get(i - 1).km < out.get(drop + 1).km - out.get(drop - 1).km) drop = i;
+            out.remove(drop);
+        }
         List<Stop> all = new ArrayList<>(out);
         for (int i = 1; i < out.size(); i++) {
             double from = out.get(i - 1).km, gap = out.get(i).km - from;
-            int parts = Math.max((int) Math.ceil(gap / GAP_KM), out.size() == 2 ? 2 : 1); // always at least one point between
+            int parts = out.size() == 2 ? Math.max(2, (int) Math.ceil(gap / 4)) : (int) Math.max(1, Math.ceil(gap / GAP_KM)); // no area known: plain points
             parts = Math.min(parts, MAX_AREAS);
             for (int n = 1; n < parts; n++) all.add(point(line, at, from + gap * n / parts));
         }

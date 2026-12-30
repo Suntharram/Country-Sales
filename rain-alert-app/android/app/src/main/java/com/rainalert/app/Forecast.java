@@ -22,8 +22,11 @@ final class Forecast {
         final LocalDateTime start;
         final int chance; // percent, or UNKNOWN from the backup source
         final double mm;
+        final int cloud; // percent of sky under low and middle cloud, the kind that brings rain
 
-        Hour(LocalDateTime start, int chance, double mm) { this.start = start; this.chance = chance; this.mm = mm; }
+        Hour(LocalDateTime start, int chance, double mm, int cloud) {
+            this.start = start; this.chance = chance; this.mm = mm; this.cloud = cloud;
+        }
 
         boolean rainy() { return chance >= RAIN_CHANCE || mm >= RAIN_MM; }
 
@@ -62,14 +65,16 @@ final class Forecast {
     }
 
     /** Open-Meteo's rain values cover the period ENDING at the given time, so each start is one step earlier. */
-    static Forecast openMeteo(String json, String place, Instant now) throws JSONException {
-        JSONObject root = new JSONObject(json), h = root.getJSONObject("hourly");
+    static Forecast openMeteo(JSONObject root, String place, Instant now) throws JSONException {
+        JSONObject h = root.getJSONObject("hourly");
         Forecast f = new Forecast(place, now, ZoneOffset.ofTotalSeconds(root.getInt("utc_offset_seconds")));
-        JSONArray t = h.getJSONArray("time"), p = h.getJSONArray("precipitation_probability"), m = h.getJSONArray("precipitation");
+        JSONArray t = h.getJSONArray("time"), p = h.getJSONArray("precipitation_probability"), m = h.getJSONArray("precipitation"),
+                low = h.optJSONArray("cloud_cover_low"), mid = h.optJSONArray("cloud_cover_mid");
         for (int i = 0; i < t.length(); i++) {
             LocalDateTime end = LocalDateTime.parse(t.getString(i));
             if (!end.isAfter(f.now) || p.isNull(i) && m.isNull(i)) continue;
-            f.all.add(new Hour(end.minusHours(1), p.optInt(i, UNKNOWN), m.optDouble(i, 0)));
+            f.all.add(new Hour(end.minusHours(1), p.optInt(i, UNKNOWN), m.optDouble(i, 0),
+                    low == null || mid == null ? 0 : Math.max(low.optInt(i, 0), mid.optInt(i, 0))));
         }
         JSONObject q = root.optJSONObject("minutely_15");
         if (q != null) for (int i = 0; i < q.getJSONArray("time").length(); i++) {
@@ -88,7 +93,10 @@ final class Forecast {
             LocalDateTime start = OffsetDateTime.parse(t.getJSONObject(i).getString("time"))
                     .withOffsetSameInstant(offset).toLocalDateTime();
             if (next == null || !start.plusHours(1).isAfter(f.now)) continue;
-            f.all.add(new Hour(start, UNKNOWN, next.getJSONObject("details").optDouble("precipitation_amount", 0)));
+            JSONObject sky = t.getJSONObject(i).getJSONObject("data").optJSONObject("instant");
+            if (sky != null) sky = sky.getJSONObject("details");
+            f.all.add(new Hour(start, UNKNOWN, next.getJSONObject("details").optDouble("precipitation_amount", 0), sky == null ? 0
+                    : (int) Math.max(sky.optDouble("cloud_area_fraction_low", 0), sky.optDouble("cloud_area_fraction_medium", 0))));
         }
         return f.ready();
     }
@@ -153,10 +161,11 @@ final class Forecast {
         JSONArray hours = new JSONArray(), next = new JSONArray();
         for (Hour h : today()) hours.put(new JSONObject().put("time", Words.clock(h.start)).put("chance", h.chance)
                 .put("mm", h.mm).put("rainy", h.rainy()));
-        for (Slot s : slots) if (next.length() < 8) next.put(new JSONObject().put("time", Words.clock(s.start)).put("mm", s.mm));
+        for (Slot s : slots) if (next.length() < 12) next.put(new JSONObject().put("time", Words.clock(s.start)).put("mm", s.mm));
         Words w = Words.daily(this);
         return new JSONObject().put("place", place).put("rain", r != null).put("minutes", r == null ? -1 : minutesTo(r))
-                .put("start", r == null ? "" : Words.clock(r.start)).put("summary", Words.summary(this))
+                .put("start", r == null ? "" : Words.clock(r.start)).put("line", Words.line(this))
+                .put("vehicle", Words.vehicle(this))
                 .put("title", w.title(language)).put("body", w.body(language)).put("hours", hours).put("next", next);
     }
 }

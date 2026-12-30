@@ -102,6 +102,9 @@ final class Alerts {
         ZonedDateTime now = ZonedDateTime.now();
         boolean daily = test || dailyDue(p, now), loaded = false;
         long nextWarning = Long.MAX_VALUE;
+        Trip trip = null;
+        try { trip = Trip.load(p, 9000); }
+        catch (Exception e) { Log.w("RainAlert", "No forecast for the trip", e); }
         for (Prefs.Place at : p.watched()) {
             Forecast f;
             try { f = Net.forecast(at, 9000); }
@@ -110,8 +113,8 @@ final class Alerts {
                 loaded = true;
                 if (daily) {
                     if (!test) markDaily(p, now);
-                    sendDaily(c, p, f, aloud);
-                }
+                    sendDaily(c, p, f, trip, aloud);
+                } else if (trip != null) changed(c, p, trip, now, aloud);
             }
             nextWarning = Math.min(nextWarning, warn(c, p, at.id, f, aloud));
         }
@@ -119,15 +122,26 @@ final class Alerts {
         return loaded;
     }
 
-    private static void sendDaily(Context c, Prefs p, Forecast f, List<String> aloud) {
+    private static void sendDaily(Context c, Prefs p, Forecast f, Trip trip, List<String> aloud) {
         String lang = p.language();
-        Words w = Words.daily(f);
-        boolean rain = f.rainToday() != null;
+        Words w = trip == null ? Words.daily(f) : Words.trip(trip);
+        boolean rain = trip == null ? f.rainToday() != null : trip.car;
+        p.p.edit().putBoolean("said_car", rain).apply();
         post(c, ID_DAILY, w.title(lang), w.body(lang), rain, false);
         aloud.add(w.title(lang) + ". " + w.body(lang));
         if (p.key().isEmpty()) return;
-        try { show(c, ID_DAILY, w.title(lang), Net.gemini(p.key(), Net.alertPrompt(f, lang), 8000), false, true); }
+        try { show(c, ID_DAILY, w.title(lang), Net.gemini(p.key(), Net.alertPrompt(f, trip, lang), 8000), false, true); }
         catch (Exception e) { Log.w("RainAlert", "AI wording skipped: " + e.getMessage()); }
+    }
+
+    /** After "take your bike", says so once if the trip turns wet or cloudy. */
+    static void changed(Context c, Prefs p, Trip t, ZonedDateTime now, List<String> aloud) {
+        boolean saidBikeToday = now.toLocalDate().toString().equals(p.p.getString("last_daily", "")) && !p.p.getBoolean("said_car", true);
+        if (!saidBikeToday || !t.car || t.tomorrow || p.quiet() && isNight(now.toLocalTime())) return;
+        p.p.edit().putBoolean("said_car", true).apply();
+        Words w = Words.trip(t);
+        post(c, ID_DAILY, w.title(p.language()), w.body(p.language()), true, false);
+        aloud.add(w.title(p.language()));
     }
 
     /** Warns if rain is close; otherwise returns when to look again. Forecasts shift, so nearby starts are one spell. */

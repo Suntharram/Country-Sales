@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.FlutterEngine;
@@ -40,7 +41,8 @@ public class MainActivity extends FlutterActivity {
     private final ExecutorService io = Executors.newCachedThreadPool();
     private Prefs prefs;
     private MethodChannel channel;
-    private MethodChannel.Result waitingLocation, waitingSpeech, waitingAccount;
+    private Consumer<Location> waitingLocation;
+    private MethodChannel.Result waitingSpeech, waitingAccount;
 
     @Override protected void onCreate(Bundle state) {
         prefs = new Prefs(this);
@@ -51,11 +53,16 @@ public class MainActivity extends FlutterActivity {
         io.execute(() -> check(false)); // sends today's alert if it was missed
     }
 
-    @Override public String getInitialRoute() { return getIntent().getBooleanExtra("alert", false) ? "/alert" : "/"; }
+    @Override public String getInitialRoute() { return route(getIntent()); }
+
+    private static String route(Intent i) {
+        return Intent.ACTION_SEND.equals(i.getAction()) ? "/shared" : i.getBooleanExtra("alert", false) ? "/alert" : "/";
+    }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (intent.getBooleanExtra("alert", false) && channel != null) channel.invokeMethod("openAlert", null);
+        setIntent(intent);
+        if (!"/".equals(route(intent)) && channel != null) channel.invokeMethod("open", route(intent));
     }
 
     @Override protected void onDestroy() {
@@ -104,15 +111,30 @@ public class MainActivity extends FlutterActivity {
                 else later(r, () -> Net.forecast(at, 12000).json(prefs.language()).toString());
                 break;
             case "lastAlert": r.success(prefs.p.getString("last_alert", null)); break;
-            case "findPlace":
+            case "trip":
                 later(r, () -> {
-                    JSONObject found = Net.findPlace(call.argument("name"));
-                    if (found == null) return false;
-                    prefs.place(call.argument("id"), found.getString("name"), found.getDouble("latitude"), found.getDouble("longitude"));
-                    return true;
+                    Trip t = Trip.load(prefs, 12000);
+                    if (t == null) return null;
+                    new Thread(() -> { try { Trip.nameRoad(prefs); } catch (Exception e) { android.util.Log.w("RainAlert", "No area names", e); } }).start();
+                    return t.json(prefs.language()).toString();
                 });
                 break;
-            case "useLocation": useLocation(r); break;
+            case "search": later(r, () -> Net.places(call.arguments(), prefs.place(Prefs.HERE)).toString()); break;
+            case "savePlace": later(r, () -> {
+                double lat = call.argument("lat"), lon = call.argument("lon");
+                String name = call.argument("name");
+                if (name.isEmpty()) try { name = Net.areaName(lat, lon); } catch (Exception e) { name = ""; }
+                prefs.place(call.argument("id"), name.isEmpty() ? "Pinned place" : name, lat, lon);
+                return null;
+            }); break;
+            case "whereAmI": locate(l -> r.success(l == null ? null : new double[]{l.getLatitude(), l.getLongitude()})); break;
+            case "openGoogleMaps": openGoogleMaps(call.arguments()); r.success(null); break;
+            case "shared": later(r, () -> {
+                String text = getIntent().getStringExtra(Intent.EXTRA_TEXT);
+                JSONObject found = text == null ? null : MapLink.resolve(text);
+                return found == null ? null : found.toString();
+            }); break;
+            case "useLocation": locate(l -> located(l, r)); break;
             case "test": later(r, () -> check(true)); break;
             case "testAlarm": Alerts.alarm(this, Alerts.TEST, System.currentTimeMillis() + 60_000, true); r.success(null); break;
             case "snooze": Alerts.alarm(this, Alerts.SNOOZE, System.currentTimeMillis() + 600_000, true); r.success(null); break;
@@ -124,7 +146,7 @@ public class MainActivity extends FlutterActivity {
             case "listen": listen(r); break;
             case "ask":
                 later(r, () -> Net.gemini(prefs.key(), Net.questionPrompt(
-                        Net.forecast(prefs.place(Prefs.HERE), 12000), call.argument("before"), call.argument("question")), 30000));
+                        Net.forecast(prefs.place(Prefs.HERE), 12000), Trip.load(prefs, 12000), call.argument("before"), call.argument("question")), 30000));
                 break;
             case "say": later(r, () -> { Speech.say(getApplicationContext(), call.arguments()); return null; }); break;
             case "stopSaying": Speech.stop(); r.success(null); break;
@@ -187,10 +209,11 @@ public class MainActivity extends FlutterActivity {
         }
     }
 
-    private void useLocation(MethodChannel.Result r) {
+    /** Gives the phone's position, or null, after asking for permission if needed. */
+    private void locate(Consumer<Location> then) {
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            answer(waitingLocation, false);
-            waitingLocation = r;
+            if (waitingLocation != null) waitingLocation.accept(null);
+            waitingLocation = then;
             requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION);
             return;
         }
@@ -205,8 +228,8 @@ public class MainActivity extends FlutterActivity {
         Location known = last;
         if (Build.VERSION.SDK_INT >= 30 && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER))
             lm.getCurrentLocation(LocationManager.NETWORK_PROVIDER, new CancellationSignal(), getMainExecutor(),
-                    l -> located(l != null ? l : known, r));
-        else located(known, r);
+                    l -> then.accept(l != null ? l : known));
+        else then.accept(known);
     }
 
     private void located(Location l, MethodChannel.Result r) {
@@ -217,13 +240,22 @@ public class MainActivity extends FlutterActivity {
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code != LOCATION || waitingLocation == null) return;
-        MethodChannel.Result r = waitingLocation;
+        Consumer<Location> then = waitingLocation;
         waitingLocation = null;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) useLocation(r);
-        else r.success(false);
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) locate(then);
+        else then.accept(null);
     }
 
     private static void answer(MethodChannel.Result r, Object v) { if (r != null) r.success(v); }
+
+    /** Google Maps with the person's own account. A place shared from there comes back to this app. */
+    private void openGoogleMaps(String query) {
+        Prefs.Place near = prefs.place(Prefs.HERE);
+        String q = Uri.encode(query);
+        Intent app = query.isEmpty() ? getPackageManager().getLaunchIntentForPackage("com.google.android.apps.maps")
+                : new Intent(Intent.ACTION_VIEW, Uri.parse("geo:" + near.lat + "," + near.lon + "?q=" + q)).setPackage("com.google.android.apps.maps");
+        if (app == null || !open(app)) open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=" + q)));
+    }
 
     // ---- Voice, Google account and AI key
 

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
 import 'logo.dart';
+import 'map.dart';
 import 'phone.dart';
 
 class WelcomeScreen extends StatefulWidget {
@@ -94,7 +95,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                               TextButton(
                                 style: TextButton.styleFrom(
                                     minimumSize: const Size.fromHeight(48), foregroundColor: C.navy),
-                                onPressed: _busy ? null : () => _go(() => choosePlace(context, 'here', 'Your area')),
+                                onPressed: _busy ? null : () => _go(() => choosePlace(context, 'here')),
                                 child: const Text('Choose an area myself', style: TextStyle(fontSize: 16)),
                               ),
                             ],
@@ -111,64 +112,4 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       ),
     );
   }
-}
-
-/// Asks for an area name and saves it for 'here', 'home' or 'work'. True when it was found.
-Future<bool> choosePlace(BuildContext context, String id, String title) async =>
-    await showDialog<bool>(context: context, builder: (_) => _PlaceDialog(id: id, title: title)) ?? false;
-
-class _PlaceDialog extends StatefulWidget {
-  const _PlaceDialog({required this.id, required this.title});
-
-  final String id;
-  final String title;
-
-  @override
-  State<_PlaceDialog> createState() => _PlaceDialogState();
-}
-
-class _PlaceDialogState extends State<_PlaceDialog> {
-  final _name = TextEditingController();
-  String? _error;
-  bool _busy = false;
-
-  @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final name = _name.text.trim();
-    if (name.isEmpty || _busy) return;
-    setState(() => _busy = true);
-    String? error;
-    try {
-      if (!await Phone.findPlace(widget.id, name)) error = 'Not found. Try a nearby bigger area.';
-    } catch (e) {
-      error = errorText(e);
-    }
-    if (!mounted) return;
-    if (error == null) return Navigator.pop(context, true);
-    setState(() {
-      _busy = false;
-      _error = error;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-        title: Text(widget.title),
-        content: TextField(
-          controller: _name,
-          autofocus: true,
-          textCapitalization: TextCapitalization.words,
-          onSubmitted: (_) => _save(),
-          decoration: InputDecoration(hintText: 'Area name in English', errorText: _error),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'Searching…' : 'Save')),
-        ],
-      );
 }

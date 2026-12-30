@@ -37,15 +37,43 @@ final class Words {
 
     private static String chance(int c) { return c < 0 ? "" : " (" + c + "%)"; }
 
-    /** Short line under the big number on the home screen. */
-    static String summary(Forecast f) {
+    /** Short lines under the big number on the home screen. */
+    static String line(Forecast f) {
         Forecast.Rain r = f.rainToday();
-        if (r != null) return strength(r.peak) + " until about " + clock(r.end) + ". Take your car.";
+        if (r != null) return strength(r.peak) + " until about " + clock(r.end) + ".";
         Forecast.Hour top = f.likeliest();
-        return top.chance >= Forecast.SMALL_CHANCE
-                ? "Take your bike, and keep a raincoat: " + top.chance + "% chance near " + clock(top.start) + "."
-                : "Take your bike.";
+        return top.chance >= Forecast.SMALL_CHANCE ? top.chance + "% chance near " + clock(top.start) + ". Keep a raincoat." : "";
     }
+
+    static String vehicle(Forecast f) { return f.rainToday() != null ? "Take your car." : "Take your bike."; }
+
+    /** Car or bike for Home, the road and Work together. */
+    static Words trip(Trip t) {
+        Trip.Stop w = t.worst();
+        String dayTa = t.tomorrow ? "நாளைக்கு " : "", dayEn = t.tomorrow ? "tomorrow " : "";
+        String nearTa = w == t.home() ? "வீட்டு பக்கம்" : w == t.work() ? "ஆஃபீஸ் பக்கம்" : w.at.name.isEmpty() ? "வழியில" : w.at.name + " பக்கம்";
+        String nearEn = w == t.home() ? "near home" : w == t.work() ? "near work" : w.at.name.isEmpty() ? "on the way" : "near " + w.at.name;
+        String bodyTa = "வீடு: " + stateTa(t.home()) + "\nவழி: " + stateTa(t.worstBetween()) + "\nஆஃபீஸ்: " + stateTa(t.work());
+        String bodyEn = "Home: " + stateEn(t.home()) + "\nOn the way: " + stateEn(t.worstBetween()) + "\nWork: " + stateEn(t.work());
+        if (w.state == Trip.RAIN)
+            return new Words("🌧️ " + dayTa + nearTa + " " + clockTa(w.when) + "க்கு மழை வரலாம். கார் எடுங்க",
+                    "🌧️ Rain likely " + nearEn + " " + dayEn + "at about " + clock(w.when) + ". Take your car", bodyTa, bodyEn);
+        if (t.car)
+            return new Words("☁️ " + dayTa + nearTa + " மேகமா இருக்கும், மழை வரலாம். கார் எடுங்க",
+                    "☁️ Cloudy " + nearEn + " " + dayEn + "and it may rain. Take your car", bodyTa, bodyEn);
+        return new Words("☀️ " + dayTa + "வீடு, வழி, ஆஃபீஸ் எங்கும் மழை இல்ல. பைக் எடுங்க",
+                "☀️ No rain " + dayEn + "at home, on the way or at work. Take your bike", bodyTa, bodyEn);
+    }
+
+    private static String stateTa(Trip.Stop s) {
+        return s.state == Trip.CLEAR ? "மழை இல்ல" : (s.state == Trip.RAIN ? "மழை" + chance(s.chance) : "மேகம்") + ", " + clockTa(s.when) + " முதல்";
+    }
+
+    private static String stateEn(Trip.Stop s) {
+        return s.state == Trip.CLEAR ? "dry" : (s.state == Trip.RAIN ? "rain" + chance(s.chance) : "cloudy") + " from " + clock(s.when);
+    }
+
+    String all() { return titleEn + ". " + bodyEn; }
 
     static Words daily(Forecast f) {
         Forecast.Rain r = f.rainToday();

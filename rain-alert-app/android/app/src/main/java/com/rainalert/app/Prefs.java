@@ -35,6 +35,10 @@ final class Prefs {
     String language() { return p.getString("language", "ta"); }
     boolean speak() { return p.getBoolean("speak", true); }
     boolean quiet() { return p.getBoolean("quiet", true); }
+    /** Travel hours, as whole hours of the day. */
+    int from() { return p.getInt("from", 8); }
+    int until() { return p.getInt("until", 21); }
+    boolean cloudyMeansCar() { return p.getBoolean("cloudy_car", true); }
     boolean on(String id) { return HERE.equals(id) || p.getBoolean(id + "_on", true); }
 
     /** The main place falls back to Chennai; Home and Work are null until chosen. */
@@ -61,10 +65,11 @@ final class Prefs {
     JSONObject json() throws JSONException {
         JSONObject o = new JSONObject().put("welcomed", welcomed()).put("hour", hour()).put("minute", minute())
                 .put("lead", lead()).put("level", level()).put("language", language()).put("speak", speak())
-                .put("quiet", quiet()).put("hasKey", !key().isEmpty()).put("account", account());
+                .put("quiet", quiet()).put("from", from()).put("until", until()).put("cloudy_car", cloudyMeansCar()).put("hasKey", !key().isEmpty()).put("account", account());
         for (String id : new String[]{HERE, HOME, WORK}) {
             Place at = place(id);
             o.put(id, at == null ? "" : at.name).put(id + "_on", on(id));
+            if (at != null) o.put(id + "_lat", at.lat).put(id + "_lon", at.lon);
         }
         return o;
     }

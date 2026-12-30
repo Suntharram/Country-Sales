@@ -3,8 +3,9 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
+import 'map.dart';
 import 'phone.dart';
-import 'welcome.dart';
+import 'sun.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -16,7 +17,8 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-  Json? _state, _here, _home, _work;
+  Json? _state, _here, _home, _work, _trip;
+  bool _namesAsked = false;
   String? _error;
   bool _testing = false;
 
@@ -44,23 +46,41 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() => _state = state);
     try {
-      final all = await Future.wait([Phone.forecast('here'), _other('home'), _other('work')]);
+      final all = await Future.wait([
+        Phone.forecast('here'),
+        _other(() => Phone.forecast('home')),
+        _other(() => Phone.forecast('work')),
+        _other(Phone.trip),
+      ]);
       if (!mounted) return;
       setState(() {
         _here = all[0];
         _home = all[1];
         _work = all[2];
+        _trip = all[3];
         _error = null;
       });
+      _loadNamesLater();
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
     }
   }
 
-  /// Home and Work must not hide the main forecast when they fail.
-  Future<Json?> _other(String id) async {
+  /// Area names on a new road are looked up slowly in the background, so fetch the trip once more.
+  Future<void> _loadNamesLater() async {
+    final stops = _trip?['stops'] as List?;
+    if (_namesAsked || stops == null || !stops.any((s) => s['name'] == '')) return;
+    _namesAsked = true;
+    await Future<void>.delayed(const Duration(seconds: 12));
+    if (!mounted) return;
+    final trip = await _other(Phone.trip);
+    if (mounted && trip != null) setState(() => _trip = trip);
+  }
+
+  /// Home, Work and the trip must not hide the main forecast when they fail.
+  Future<Json?> _other(Future<Json?> Function() load) async {
     try {
-      return await Phone.forecast(id);
+      return await load();
     } catch (_) {
       return null;
     }
@@ -79,8 +99,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ok ? _open('/alert') : toast(context, 'Could not load the forecast. Check your internet.');
   }
 
-  Future<void> _setPlace(String id, String title) async {
-    if (await choosePlace(context, id, title) && mounted) _load();
+  Future<void> _setPlace(String id) async {
+    if (!await choosePlace(context, id) || !mounted) return;
+    _namesAsked = false;
+    _load();
   }
 
   @override
@@ -97,8 +119,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 _HomeHeader(
                   place: here?['place'] ?? state?['here'] ?? '',
                   forecast: here,
+                  trip: _trip,
                   error: _error,
-                  onPlace: () => _setPlace('here', 'Your area'),
+                  onPlace: () => _setPlace('here'),
                   onSettings: () => _open('/settings'),
                 ),
                 Padding(
@@ -108,6 +131,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     children: [
                       if (state != null && !(state['notifications'] && state['battery']))
                         _FixCard(notifications: state['notifications'], onDone: _load),
+                      if (state != null) _TripCard(trip: _trip, chosen: state['home'] != '' && state['work'] != ''),
                       _TalkCard(onTap: () => _open(state?['hasKey'] == true ? '/ai' : '/ai-setup')),
                       if (here != null) _NextCard(slots: here['next']),
                       if (here != null) _TodayCard(hours: here['hours']),
@@ -122,7 +146,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         ),
                       ),
                       const Text(
-                        'Weather data by Open-Meteo.com, with MET Norway as backup.\nA forecast can miss a sudden shower.',
+                        'Weather data by Open-Meteo.com, with MET Norway as backup.\nMap and places © OpenStreetMap contributors.\nA forecast can miss a sudden shower.',
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 13, color: C.muted),
                       ),
@@ -159,8 +183,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return SettingRow(
       icon: icon,
       title: name,
-      note: area.isEmpty ? 'Tap to choose the area' : area,
-      onTap: () => _setPlace(id, '$name area'),
+      note: area.isEmpty ? 'Tap to choose on the map' : area,
+      onTap: () => _setPlace(id),
       end: Text(
         status,
         style: TextStyle(
@@ -177,6 +201,7 @@ class _HomeHeader extends StatelessWidget {
   const _HomeHeader({
     required this.place,
     required this.forecast,
+    required this.trip,
     required this.error,
     required this.onPlace,
     required this.onSettings,
@@ -184,6 +209,7 @@ class _HomeHeader extends StatelessWidget {
 
   final String place;
   final Json? forecast;
+  final Json? trip;
   final String? error;
   final VoidCallback onPlace;
   final VoidCallback onSettings;
@@ -199,6 +225,16 @@ class _HomeHeader extends StatelessWidget {
     return ('Rain starts at about', f['start'], '');
   }
 
+  /// The trip, once known, decides between car and bike. If it differs from the weather here, say why.
+  String _advice(bool raining) {
+    final line = forecast!['line'] as String;
+    if (trip == null || trip!['tomorrow'] == true) return '$line ${forecast!['vehicle']}'.trim();
+    final car = trip!['car'] == true;
+    if (car && !raining) return '${trip!['state'] == 2 ? 'Rain' : 'Cloudy'} on your trip. Take your car.';
+    if (!car && raining) return '$line Your trip looks dry. Take your bike.';
+    return '$line ${trip!['vehicle']}'.trim();
+  }
+
   @override
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top;
@@ -212,24 +248,11 @@ class _HomeHeader extends StatelessWidget {
       child: Stack(
         children: [
           Positioned(
-            right: 12,
-            bottom: 26,
-            width: 176,
-            height: 176,
-            child: FittedBox(
-              child: SizedBox(
-                width: 342,
-                height: 290,
-                child: CustomPaint(
-                  painter: UmbrellaPainter(
-                    canopy: C.yellow,
-                    panel: C.amber,
-                    handle: C.cloud,
-                    drops: raining ? const Color(0xFF3E6B92) : null,
-                  ),
-                ),
-              ),
-            ),
+            right: 8,
+            bottom: 14,
+            width: 172,
+            height: 172 * SunScene.size.height / SunScene.size.width,
+            child: SunScene(happy: !raining && trip?['car'] != true, raining: raining),
           ),
           Padding(
             padding: EdgeInsets.fromLTRB(24, top + 16, 16, 34),
@@ -270,7 +293,7 @@ class _HomeHeader extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 34),
+                SizedBox(height: raining ? 74 : 118),
                 Text(above, style: const TextStyle(fontSize: 18, color: C.cloud)),
                 Text.rich(
                   TextSpan(
@@ -294,9 +317,9 @@ class _HomeHeader extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 SizedBox(
-                  width: 180,
+                  width: 172,
                   child: Text(
-                    forecast?['summary'] ?? error ?? '',
+                    forecast == null ? error ?? '' : _advice(raining),
                     style: const TextStyle(fontSize: 16, height: 1.4, color: C.cloud),
                   ),
                 ),
@@ -341,6 +364,127 @@ class _FixCard extends StatelessWidget {
       );
 }
 
+/// Home, the road and Work, with the car or bike decision.
+class _TripCard extends StatelessWidget {
+  const _TripCard({required this.trip, required this.chosen});
+
+  final Json? trip;
+  final bool chosen;
+
+  static const _looks = [
+    (Icons.wb_sunny_rounded, C.amber, 'Dry'),
+    (Icons.cloud_rounded, C.cloudDark, 'Cloudy'),
+    (Icons.water_drop_rounded, C.blue, 'Rain'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final t = trip;
+    if (t == null) {
+      return AppCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Home to Work', style: cardTitle),
+            const SizedBox(height: 4),
+            Text(
+              chosen
+                  ? 'Checking the road between them…'
+                  : 'Choose Home and Work below. The whole way is then checked, to tell you car or bike.',
+              style: rowNote,
+            ),
+          ],
+        ),
+      );
+    }
+    final car = t['car'] == true;
+    final stops = t['stops'] as List;
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            spacing: 14,
+            children: [
+              CircleAvatar(
+                radius: 28,
+                backgroundColor: car ? C.navy : C.yellow,
+                foregroundColor: car ? C.yellow : C.navy,
+                child: Icon(car ? Icons.directions_car_rounded : Icons.two_wheeler_rounded, size: 32),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${car ? 'Take your car' : 'Take your bike'}${t['tomorrow'] == true ? ' tomorrow' : ''}',
+                      style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      switch (t['state']) {
+                        2 => 'Rain is likely on your trip',
+                        1 => car ? 'It is cloudy, so it may rain' : 'Some cloud, no rain expected',
+                        _ => 'Dry at home, on the way and at work',
+                      },
+                      style: rowNote,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          for (final (i, s) in stops.indexed) _stop(s, i == 0, i == stops.length - 1),
+        ],
+      ),
+    );
+  }
+
+  Widget _stop(dynamic s, bool first, bool last) {
+    final (icon, color, word) = _looks[s['state'] as int];
+    final name = s['name'] as String;
+    final chance = s['chance'] as int;
+    final title = first ? 'Home' : (last ? 'Work' : (name.isEmpty ? 'On the way, ${s['km']} km' : name));
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 28,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Positioned(
+                  top: first ? 18 : 0,
+                  bottom: last ? 18 : 0,
+                  child: Container(width: 3, color: C.line),
+                ),
+                Container(color: Colors.white, padding: const EdgeInsets.symmetric(vertical: 2), child: Icon(icon, color: color, size: 24)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(title, style: first || last ? rowTitle : const TextStyle(fontSize: 15)),
+              ),
+            ),
+          ),
+          Center(
+            child: Text(
+              s['state'] == 0 ? word : '$word ${s['time']}${s['state'] == 2 && chance >= 0 ? ', $chance%' : ''}',
+              style: TextStyle(fontSize: 14, fontWeight: s['state'] == 0 ? FontWeight.w400 : FontWeight.w600, color: s['state'] == 0 ? C.muted : C.navy),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _TalkCard extends StatelessWidget {
   const _TalkCard({required this.onTap});
 
@@ -381,7 +525,7 @@ class _NextCard extends StatelessWidget {
             const Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text('Next 2 hours', style: cardTitle),
+                Text('Next 3 hours', style: cardTitle),
                 Text('Rain strength', style: TextStyle(fontSize: 14, color: C.muted)),
               ],
             ),
@@ -408,7 +552,7 @@ class _NextCard extends StatelessWidget {
             const SizedBox(height: 8),
             Row(
               children: [
-                for (var i = 0; i < slots.length; i += 2)
+                for (var i = 0; i < slots.length; i += 4)
                   Expanded(
                     child: Text(slots[i]['time'], style: const TextStyle(fontSize: 13, color: C.muted)),
                   ),

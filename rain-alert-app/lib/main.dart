@@ -4,6 +4,7 @@ import 'ai.dart';
 import 'alert.dart';
 import 'design.dart';
 import 'home.dart';
+import 'map.dart';
 import 'phone.dart';
 import 'settings.dart';
 import 'welcome.dart';
@@ -13,7 +14,6 @@ final _navigator = GlobalKey<NavigatorState>();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final state = await Phone.state();
-  Phone.onOpenAlert(() => _navigator.currentState?.pushNamed('/alert'));
   runApp(RainAlertApp(welcomed: state['welcomed'] as bool));
 }
 
@@ -23,7 +23,9 @@ class RainAlertApp extends StatelessWidget {
   final bool welcomed;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) {
+    Phone.onOpen((route) => _navigator.currentState?.pushNamed(route));
+    return MaterialApp(
         title: 'Rain alert',
         debugShowCheckedModeBanner: false,
         navigatorKey: _navigator,
@@ -37,14 +39,16 @@ class RainAlertApp extends StatelessWidget {
               .textTheme
               .apply(fontFamily: 'Outfit', bodyColor: C.navy, displayColor: C.navy),
         ),
-        // The first route comes from the phone: '/', or '/alert' from a notification.
+        // The first route comes from the phone: '/', '/alert' from a notification or '/shared' from Google Maps.
         routes: {
           '/': (_) => welcomed ? const HomeScreen() : const WelcomeScreen(),
           '/home': (_) => const HomeScreen(),
           '/alert': (_) => const AlertScreen(),
+          '/shared': (_) => const MapScreen(shared: true),
           '/settings': (_) => const SettingsScreen(),
           '/ai': (_) => const AiScreen(),
           '/ai-setup': (_) => const AiSetupScreen(),
         },
       );
+  }
 }

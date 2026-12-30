@@ -2,8 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
 import 'logo.dart';
+import 'map.dart';
 import 'phone.dart';
-import 'welcome.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -45,8 +45,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (t != null) await _set({'hour': t.hour, 'minute': t.minute});
   }
 
-  Future<void> _place(String id, String title) async {
-    if (await choosePlace(context, id, title)) await _load();
+  Future<void> _place(String id) async {
+    if (await choosePlace(context, id)) await _load();
   }
 
   Future<void> _testAlarm() async {
@@ -96,6 +96,19 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                     end: const Icon(Icons.alarm_rounded, color: C.navy),
                   ),
                 ]),
+                _card([
+                  _placeRow(s, 'home', 'Home'),
+                  divider,
+                  _placeRow(s, 'work', 'Work'),
+                  divider,
+                  _TravelHours(
+                    from: s['from'],
+                    until: s['until'],
+                    onChanged: (from, until) => _set({'from': from, 'until': until}),
+                  ),
+                  divider,
+                  _toggle('Cloudy means car', 'Thick cloud on the way may bring rain', 'cloudy_car', s['cloudy_car']),
+                ]),
                 ChoiceCard<int>(
                   title: 'Warn me before',
                   options: const {15: '15 min', 30: '30 min', 60: '1 hour'},
@@ -116,10 +129,6 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                   onChanged: (v) => _set({'language': v}),
                 ),
                 _card([
-                  _placeRow(s, 'home', 'Home'),
-                  divider,
-                  _placeRow(s, 'work', 'Work'),
-                  divider,
                   _toggle('Speak the alert', 'Reads it aloud, even when locked', 'speak', s['speak']),
                   divider,
                   _toggle('Quiet at night', 'No sound for rain from 11 pm to 6 am', 'quiet', s['quiet']),
@@ -169,9 +178,51 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     final area = s[id] as String;
     return SettingRow(
       title: name,
-      note: area.isEmpty ? 'Tap to choose the area' : area,
-      onTap: () => _place(id, '$name area'),
+      note: area.isEmpty ? 'Tap to choose on the map' : area,
+      onTap: () => _place(id),
       end: area.isEmpty ? null : AppSwitch(value: s['${id}_on'], onChanged: (v) => _set({'${id}_on': v})),
     );
   }
+}
+
+/// The hours in which Home, the road and Work must stay dry.
+class _TravelHours extends StatefulWidget {
+  const _TravelHours({required this.from, required this.until, required this.onChanged});
+
+  final int from;
+  final int until;
+  final void Function(int from, int until) onChanged;
+
+  @override
+  State<_TravelHours> createState() => _TravelHoursState();
+}
+
+class _TravelHoursState extends State<_TravelHours> {
+  late var _hours = RangeValues(widget.from.toDouble(), widget.until.toDouble());
+
+  static String _clock(double h) => '${(h + 11) % 12 ~/ 1 + 1} ${h % 24 < 12 ? 'AM' : 'PM'}';
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Travel hours', style: rowTitle),
+            Text('Checks the trip from ${_clock(_hours.start)} to ${_clock(_hours.end)}', style: rowNote),
+            RangeSlider(
+              values: _hours,
+              max: 24,
+              divisions: 24,
+              activeColor: C.navy,
+              inactiveColor: C.line,
+              labels: RangeLabels(_clock(_hours.start), _clock(_hours.end)),
+              onChanged: (v) {
+                if (v.end - v.start >= 1) setState(() => _hours = v);
+              },
+              onChangeEnd: (_) => widget.onChanged(_hours.start.round(), _hours.end.round()),
+            ),
+          ],
+        ),
+      );
 }

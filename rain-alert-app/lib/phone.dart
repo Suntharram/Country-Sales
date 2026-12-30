@@ -6,10 +6,9 @@ import 'package:flutter/services.dart';
 class Phone {
   static const _channel = MethodChannel('rain');
 
-  /// Called when an alert notification is tapped while the app is open.
-  static void onOpenAlert(void Function() open) =>
-      _channel.setMethodCallHandler((call) async {
-        if (call.method == 'openAlert') open();
+  /// Called with a route when a notification is tapped, or a place is shared, while the app is open.
+  static void onOpen(void Function(String route) open) => _channel.setMethodCallHandler((call) async {
+        if (call.method == 'open') open(call.arguments as String);
       });
 
   static Future<Map<String, dynamic>> _state(String method, [Object? args]) async =>
@@ -30,8 +29,26 @@ class Phone {
     return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
   }
 
-  static Future<bool> findPlace(String id, String name) async =>
-      await _channel.invokeMethod<bool>('findPlace', {'id': id, 'name': name}) ?? false;
+  /// Home, the road and Work together; null until both are chosen.
+  static Future<Map<String, dynamic>?> trip() async {
+    final s = await _channel.invokeMethod<String>('trip');
+    return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
+  }
+
+  static Future<List<Map<String, dynamic>>> search(String name) async =>
+      (jsonDecode((await _channel.invokeMethod<String>('search', name))!) as List).cast<Map<String, dynamic>>();
+
+  /// The place that was shared from Google Maps.
+  static Future<Map<String, dynamic>?> shared() async {
+    final s = await _channel.invokeMethod<String>('shared');
+    return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
+  }
+
+  static Future<void> savePlace(String id, String name, double lat, double lon) =>
+      _channel.invokeMethod('savePlace', {'id': id, 'name': name, 'lat': lat, 'lon': lon});
+  static Future<List<double>?> whereAmI() async =>
+      (await _channel.invokeMethod<List<Object?>>('whereAmI'))?.cast<double>();
+  static Future<void> openGoogleMaps(String query) => _channel.invokeMethod('openGoogleMaps', query);
   static Future<bool> useLocation() async => await _channel.invokeMethod<bool>('useLocation') ?? false;
   static Future<bool> test() async => await _channel.invokeMethod<bool>('test') ?? false;
   static Future<void> testAlarm() => _channel.invokeMethod('testAlarm');

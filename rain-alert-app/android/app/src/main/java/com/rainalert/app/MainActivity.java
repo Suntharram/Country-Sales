@@ -37,12 +37,13 @@ import io.flutter.plugin.common.MethodChannel;
 
 /** Bridge between the Flutter screens and the phone. */
 public class MainActivity extends FlutterActivity {
-    private static final int NOTIFY = 1, LOCATION = 2, SPEAK = 3, ACCOUNT = 4;
+    private static final int NOTIFY = 1, LOCATION = 2, SPEAK = 3, ACCOUNT = 4, PLACE = 5;
     private final ExecutorService io = Executors.newCachedThreadPool();
     private Prefs prefs;
     private MethodChannel channel;
     private Consumer<Location> waitingLocation;
-    private MethodChannel.Result waitingSpeech, waitingAccount;
+    private MethodChannel.Result waitingSpeech, waitingAccount, waitingPlace;
+    private String placeName = "";
 
     @Override protected void onCreate(Bundle state) {
         prefs = new Prefs(this);
@@ -113,10 +114,8 @@ public class MainActivity extends FlutterActivity {
             case "lastAlert": r.success(prefs.p.getString("last_alert", null)); break;
             case "trip":
                 later(r, () -> {
-                    Trip t = Trip.load(prefs, 12000);
-                    if (t == null) return null;
-                    new Thread(() -> { try { Trip.nameRoad(prefs); } catch (Exception e) { android.util.Log.w("RainAlert", "No area names", e); } }).start();
-                    return t.json(prefs.language()).toString();
+                    JSONObject all = Trip.all(prefs, 12000);
+                    return all == null ? null : all.toString();
                 });
                 break;
             case "search": later(r, () -> Net.places(call.arguments(), prefs.place(Prefs.HERE)).toString()); break;
@@ -129,11 +128,8 @@ public class MainActivity extends FlutterActivity {
             }); break;
             case "whereAmI": locate(l -> r.success(l == null ? null : new double[]{l.getLatitude(), l.getLongitude()})); break;
             case "openGoogleMaps": openGoogleMaps(call.arguments()); r.success(null); break;
-            case "shared": later(r, () -> {
-                String text = getIntent().getStringExtra(Intent.EXTRA_TEXT);
-                JSONObject found = text == null ? null : MapLink.resolve(text);
-                return found == null ? null : found.toString();
-            }); break;
+            case "googlePick": pick(GooglePick.search(call.arguments(), prefs.place(Prefs.HERE)), "", r); break;
+            case "shared": shared(r); break;
             case "useLocation": locate(l -> located(l, r)); break;
             case "test": later(r, () -> check(true)); break;
             case "testAlarm": Alerts.alarm(this, Alerts.TEST, System.currentTimeMillis() + 60_000, true); r.success(null); break;
@@ -257,6 +253,30 @@ public class MainActivity extends FlutterActivity {
         if (app == null || !open(app)) open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=" + q)));
     }
 
+    /** Google's own map page inside the app; answers with the place that was tapped there. */
+    private void pick(Uri page, String name, MethodChannel.Result r) {
+        answer(waitingPlace, null);
+        waitingPlace = r;
+        placeName = name;
+        startActivityForResult(new Intent(this, GooglePick.class).setData(page), PLACE);
+    }
+
+    /** A place shared from Google Maps. Most links only say where they lead once Google's page is open. */
+    private void shared(MethodChannel.Result r) {
+        String text = getIntent().getStringExtra(Intent.EXTRA_TEXT), subject = getIntent().getStringExtra(Intent.EXTRA_SUBJECT);
+        if (text == null) { r.success(null); return; }
+        io.execute(() -> {
+            JSONObject found = null;
+            try { found = MapLink.resolve(text); } catch (Exception e) { android.util.Log.w("RainAlert", "Link not read", e); }
+            String place = found == null ? null : found.toString(), url = MapLink.url(text), title = MapLink.title(text);
+            runOnUiThread(() -> {
+                Uri page = url == null ? null : Uri.parse(url);
+                if (place == null && page != null && GooglePick.allowed(page)) pick(page, !title.isEmpty() ? title : subject == null ? "" : subject, r);
+                else r.success(place);
+            });
+        });
+    }
+
     // ---- Voice, Google account and AI key
 
     private void listen(MethodChannel.Result r) {
@@ -299,6 +319,11 @@ public class MainActivity extends FlutterActivity {
             ArrayList<String> said = ok ? data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
             answer(waitingSpeech, said == null || said.isEmpty() ? null : said.get(0));
             waitingSpeech = null;
+        } else if (request == PLACE) {
+            String name = !ok ? "" : placeName.isEmpty() ? data.getStringExtra("name") : placeName;
+            answer(waitingPlace, ok ? new JSONObject(Map.of("name", name, "lat", data.getDoubleExtra("lat", 0),
+                    "lon", data.getDoubleExtra("lon", 0))).toString() : null);
+            waitingPlace = null;
         } else if (request == ACCOUNT) {
             if (ok) {
                 String account = data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME);

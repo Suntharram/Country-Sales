@@ -38,6 +38,8 @@ final class Prefs {
     /** Travel hours, as whole hours of the day. */
     int from() { return p.getInt("from", 8); }
     int until() { return p.getInt("until", 21); }
+    /** Which of the roads from Home to Work is taken; 0 is the quickest. */
+    int route() { return p.getInt("route", 0); }
     boolean cloudyMeansCar() { return p.getBoolean("cloudy_car", true); }
     boolean on(String id) { return HERE.equals(id) || p.getBoolean(id + "_on", true); }
 

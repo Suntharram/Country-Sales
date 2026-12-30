@@ -191,13 +191,47 @@ public class RainTest {
         assertNotNull(notification(Alerts.ID_DAILY));
     }
 
-    @Test public void roadIsSplitEvenly() {
-        List<Trip.Stop> s = Trip.split(List.of(new double[]{13, 80}, new double[]{13.05, 80}, new double[]{13.1, 80}));
-        assertEquals(4, s.size());
-        assertEquals(13.1, s.get(3).at.lat, 1e-6);
-        assertEquals(13.1 / 3 * 1 + 13.0 / 3 * 2, s.get(1).at.lat, 1e-6);
-        assertEquals(11.1, s.get(3).km, .1);
-        assertEquals(3, Trip.split(List.of(new double[]{13, 80}, new double[]{13, 80})).size()); // Home and Work in one place
+    static String names(List<Trip.Stop> stops) {
+        StringBuilder out = new StringBuilder();
+        for (Trip.Stop s : stops) out.append(s.at.name.isEmpty() ? "-" : s.at.name).append(' ');
+        return out.toString().trim();
+    }
+
+    @Test public void onlyAreasOnTheRoadAreShown() {
+        List<double[]> line = List.of(new double[]{13, 80}, new double[]{13, 80.05}, new double[]{13, 80.1}); // 10.8 km east
+        List<Trip.Area> areas = List.of(new Trip.Area("Second", 13.003, 80.06, false), new Trip.Area("First", 12.998, 80.03, false),
+                new Trip.Area("Twin", 12.994, 80.031, false), new Trip.Area("Faraway", 13.02, 80.05, false), new Trip.Area("Mall", 13.001, 80.045, true),
+                new Trip.Area("BesideHome", 13, 80.002, false));
+        List<Trip.Stop> s = Trip.stops(line, areas);
+        assertEquals("- First, Twin Mall Second -", names(s));
+        assertEquals(3.2, s.get(1).km, .1);
+        assertEquals("- - - -", names(Trip.stops(line, List.of()))); // still checks the sky between
+        assertEquals(3, Trip.stops(List.of(line.get(0), line.get(0)), List.of()).size()); // Home and Work in one place
+    }
+
+    @Test public void roadsAreToldApart() {
+        List<double[]> line = List.of(new double[]{13, 80}, new double[]{13, 80.1});
+        List<Trip.Route> roads = List.of(new Trip.Route(30, 10.8, line), new Trip.Route(35, 10.8, line));
+        Trip.Area both = new Trip.Area("Both", 13, 80.05, false);
+        roads.get(0).stops = Trip.stops(line, List.of(both, new Trip.Area("North", 13, 80.03, false)));
+        roads.get(1).stops = Trip.stops(line, List.of(both, new Trip.Area("South", 13, 80.07, false)));
+        assertEquals("North", Trip.via(roads, 0));
+        assertEquals("South", Trip.via(roads, 1));
+    }
+
+    @Test public void routeLineIsUnpacked() {
+        List<double[]> line = Net.shape("_izlhA~rlgdF_{geC~ywl@"); // the format's published example
+        assertArrayEquals(new double[]{38.5, -120.2}, line.get(0), 1e-6);
+        assertArrayEquals(new double[]{40.7, -120.95}, line.get(1), 1e-6);
+    }
+
+    @Test public void googlePageStaysOnGoogle() {
+        assertTrue(GooglePick.allowed(android.net.Uri.parse("https://maps.app.goo.gl/abc")));
+        assertTrue(GooglePick.allowed(GooglePick.search("Test Office", p.place(Prefs.HERE))));
+        assertFalse(GooglePick.allowed(android.net.Uri.parse("https://google.com.example.org/maps")));
+        assertFalse(GooglePick.allowed(android.net.Uri.parse("http://www.google.com/maps")));
+        assertNull(MapLink.pin("https://www.google.com/maps/place/Test/@12.9,80.2,17z"));
+        assertEquals("Test Office", MapLink.title("Test Office\nMain Road\nhttps://maps.app.goo.gl/abc"));
     }
 
     @Test public void googleMapsLinks() throws Exception {
@@ -207,7 +241,7 @@ public class RainTest {
         assertNull(MapLink.position("https://maps.app.goo.gl/abc"));
         assertEquals("Test Office", MapLink.name("https://www.google.com/maps/place/Test+Office/@12.9,80.2,17z"));
         assertEquals("Test Office", MapLink.resolve("Test Office\nhttps://www.google.com/maps/@12.9,80.2,17z").getString("name"));
-        assertEquals("Adyar", Net.area(new org.json.JSONObject("{\"address\":{\"neighbourhood\":\"Ward 174\",\"suburb\":\"Zone 13 Adyar\",\"city\":\"Chennai\"}}")));
+        assertEquals("Chennai", Net.area(new org.json.JSONObject("{\"address\":{\"neighbourhood\":\"Ward 174\",\"suburb\":\"Zone 13 Adyar\",\"city\":\"Chennai\"}}")));
     }
 
     @Test public void smallRules() {

@@ -17,8 +17,11 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-  Json? _state, _here, _home, _work, _trip;
-  bool _namesAsked = false;
+  Json? _state, _here, _home, _work, _roads;
+
+  /// The weather on the chosen road.
+  Json? get _trip => _roads == null ? null : (_roads!['routes'] as List)[_roads!['chosen'] as int];
+
   String? _error;
   bool _testing = false;
 
@@ -57,24 +60,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _here = all[0];
         _home = all[1];
         _work = all[2];
-        _trip = all[3];
+        _roads = all[3];
         _error = null;
       });
-      _loadNamesLater();
     } catch (e) {
       if (mounted) setState(() => _error = errorText(e));
     }
   }
 
-  /// Area names on a new road are looked up slowly in the background, so fetch the trip once more.
-  Future<void> _loadNamesLater() async {
-    final stops = _trip?['stops'] as List?;
-    if (_namesAsked || stops == null || !stops.any((s) => s['name'] == '')) return;
-    _namesAsked = true;
-    await Future<void>.delayed(const Duration(seconds: 12));
-    if (!mounted) return;
-    final trip = await _other(Phone.trip);
-    if (mounted && trip != null) setState(() => _trip = trip);
+  Future<void> _takeRoad(int i) async {
+    setState(() => _roads!['chosen'] = i);
+    await Phone.set({'route': i}); // the alerts follow this road too
   }
 
   /// Home, Work and the trip must not hide the main forecast when they fail.
@@ -101,7 +97,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _setPlace(String id) async {
     if (!await choosePlace(context, id) || !mounted) return;
-    _namesAsked = false;
+    if (id != 'here') setState(() => _roads = null); // the old road no longer fits
     _load();
   }
 
@@ -131,7 +127,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     children: [
                       if (state != null && !(state['notifications'] && state['battery']))
                         _FixCard(notifications: state['notifications'], onDone: _load),
-                      if (state != null) _TripCard(trip: _trip, chosen: state['home'] != '' && state['work'] != ''),
+                      if (state != null) _TripCard(trip: _trip, roads: _roads, onRoad: _takeRoad, chosen: state['home'] != '' && state['work'] != ''),
                       _TalkCard(onTap: () => _open(state?['hasKey'] == true ? '/ai' : '/ai-setup')),
                       if (here != null) _NextCard(slots: here['next']),
                       if (here != null) _TodayCard(hours: here['hours']),
@@ -366,9 +362,11 @@ class _FixCard extends StatelessWidget {
 
 /// Home, the road and Work, with the car or bike decision.
 class _TripCard extends StatelessWidget {
-  const _TripCard({required this.trip, required this.chosen});
+  const _TripCard({required this.trip, required this.roads, required this.onRoad, required this.chosen});
 
   final Json? trip;
+  final Json? roads;
+  final void Function(int) onRoad;
   final bool chosen;
 
   static const _looks = [
@@ -434,8 +432,57 @@ class _TripCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
+          if ((roads!['routes'] as List).length > 1) ...[
+            const Text('Which road do you take?', style: rowTitle),
+            const SizedBox(height: 8),
+            for (final (i, r) in (roads!['routes'] as List).indexed) _road(i, r),
+            const SizedBox(height: 8),
+          ],
           for (final (i, s) in stops.indexed) _stop(s, i == 0, i == stops.length - 1),
         ],
+      ),
+    );
+  }
+
+  Widget _road(int i, dynamic r) {
+    final on = i == roads!['chosen'];
+    final (icon, color, word) = _looks[r['state'] as int];
+    final minutes = r['minutes'] as int;
+    final via = r['via'] as String;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: on ? C.yellow : C.ground,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: on ? null : () => onRoad(i),
+          child: Semantics(
+            selected: on,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(via.isEmpty ? 'Road ${i + 1}' : 'Via $via', style: rowTitle),
+                        Text(
+                          '${minutes > 0 ? 'About $minutes min, ' : ''}${r['km']} km${i == 0 ? ' (quickest)' : ''}',
+                          style: TextStyle(fontSize: 14, color: on ? C.navy : C.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(icon, size: 22, color: on && r['state'] == 0 ? C.navy : (on ? C.navyLight : color)),
+                  const SizedBox(width: 6),
+                  Text(word, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

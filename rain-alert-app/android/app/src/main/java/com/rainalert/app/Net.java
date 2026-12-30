@@ -13,8 +13,13 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /** All network calls. Weather: Open-Meteo, with MET Norway as backup. Maps: OpenStreetMap (no keys). AI: Gemini with the user's own key. */
 final class Net {
@@ -30,7 +35,7 @@ final class Net {
         try {
             c.setConnectTimeout(timeoutMs);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "RainAlertApp/4.0");
+            c.setRequestProperty("User-Agent", "RainAlertApp/4.1");
             if (key != null) c.setRequestProperty("x-goog-api-key", key);
             if (body != null) {
                 c.setDoOutput(true);
@@ -61,8 +66,22 @@ final class Net {
 
     static Forecast forecast(Prefs.Place at, int timeoutMs) throws Exception { return forecasts(List.of(at), timeoutMs).get(0); }
 
-    /** One forecast per place, in the same order. */
+    /** One forecast per place, in the same order. Places within about 1 km share one, as the weather models are coarser than that. */
     static List<Forecast> forecasts(List<Prefs.Place> places, int timeoutMs) throws Exception {
+        Map<String, Integer> spots = new LinkedHashMap<>();
+        List<Prefs.Place> asked = new ArrayList<>();
+        List<Integer> index = new ArrayList<>();
+        for (Prefs.Place at : places) {
+            String spot = String.format(Locale.US, "%.2f,%.2f", at.lat, at.lon);
+            if (!spots.containsKey(spot)) { spots.put(spot, asked.size()); asked.add(at); }
+            index.add(spots.get(spot));
+        }
+        List<Forecast> got = fetch(asked, timeoutMs), out = new ArrayList<>();
+        for (int i : index) out.add(got.get(i));
+        return out;
+    }
+
+    private static List<Forecast> fetch(List<Prefs.Place> places, int timeoutMs) throws Exception {
         Instant now = Instant.now();
         List<Forecast> out = new ArrayList<>();
         try {
@@ -80,24 +99,101 @@ final class Net {
             return out;
         } catch (Exception first) { // Its daily limit is per internet address, which mobile networks share.
             out.clear();
+            ExecutorService pool = Executors.newFixedThreadPool(4); // one after another would be slow
             try {
-                for (Prefs.Place at : places)
-                    out.add(Forecast.metNorway(http(String.format(Locale.US, "https://api.met.no/weatherapi/locationforecast/2.0/"
-                            + "complete?lat=%.3f&lon=%.3f", at.lat, at.lon), null, null, timeoutMs), at.name, now,
-                            ZoneId.systemDefault().getRules().getOffset(now)));
+                List<Future<Forecast>> parts = new ArrayList<>();
+                for (Prefs.Place at : places) parts.add(pool.submit(() -> Forecast.metNorway(http(String.format(Locale.US,
+                        "https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=%.3f&lon=%.3f", at.lat, at.lon), null, null, timeoutMs),
+                        at.name, now, ZoneId.systemDefault().getRules().getOffset(now))));
+                for (Future<Forecast> part : parts) out.add(part.get());
                 return out;
             } catch (Exception second) { throw first; }
+            finally { pool.shutdownNow(); }
         }
     }
 
-    /** The driving route as latitude, longitude pairs. */
-    static List<double[]> road(Prefs.Place a, Prefs.Place b, int timeoutMs) throws Exception {
-        JSONArray line = new JSONObject(http(String.format(Locale.US, "https://router.project-osrm.org/route/v1/driving/%.5f,%.5f;%.5f,%.5f"
-                + "?overview=simplified&geometries=geojson", a.lon, a.lat, b.lon, b.lat), null, null, timeoutMs))
-                .getJSONArray("routes").getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates");
+    /** Up to three ways to drive, the quickest first. The times are typical ones, without live traffic. */
+    static List<Trip.Route> roads(Prefs.Place a, Prefs.Place b, int timeoutMs) throws Exception {
+        List<Trip.Route> out = new ArrayList<>();
+        try {
+            String ask = String.format(Locale.US, "{\"locations\":[{\"lat\":%.5f,\"lon\":%.5f},{\"lat\":%.5f,\"lon\":%.5f}],"
+                    + "\"costing\":\"auto\",\"alternates\":2,\"directions_type\":\"none\"}", a.lat, a.lon, b.lat, b.lon);
+            JSONObject r = new JSONObject(http("https://valhalla1.openstreetmap.de/route?json=" + URLEncoder.encode(ask, "UTF-8"), null, null, timeoutMs));
+            JSONArray more = r.optJSONArray("alternates");
+            for (int i = -1; i < (more == null ? 0 : more.length()); i++) {
+                JSONObject t = i < 0 ? r.getJSONObject("trip") : more.getJSONObject(i).getJSONObject("trip"), sum = t.getJSONObject("summary");
+                List<double[]> line = shape(t.getJSONArray("legs").getJSONObject(0).getString("shape"));
+                if (line.size() > 1) out.add(new Trip.Route((int) Math.round(sum.getDouble("time") / 60), sum.getDouble("length"), line));
+            }
+        } catch (Exception e) { out.clear(); }
+        if (out.isEmpty()) {
+            JSONArray routes = new JSONObject(http(String.format(Locale.US, "https://router.project-osrm.org/route/v1/driving/%.5f,%.5f;%.5f,%.5f"
+                    + "?alternatives=2&overview=full&geometries=geojson", a.lon, a.lat, b.lon, b.lat), null, null, timeoutMs)).getJSONArray("routes");
+            for (int i = 0; i < routes.length(); i++) {
+                JSONArray c = routes.getJSONObject(i).getJSONObject("geometry").getJSONArray("coordinates");
+                List<double[]> line = new ArrayList<>();
+                for (int j = 0; j < c.length(); j++) line.add(new double[]{c.getJSONArray(j).getDouble(1), c.getJSONArray(j).getDouble(0)});
+                // Its times assume empty roads, far too short for a city, so none is shown.
+                if (line.size() > 1) out.add(new Trip.Route(0, routes.getJSONObject(i).getDouble("distance") / 1000, line));
+            }
+        }
+        if (out.isEmpty()) throw new IOException("No road");
+        return out;
+    }
+
+    /** Unpacks a route line: differences in steps of a millionth of a degree, five bits per character. */
+    static List<double[]> shape(String s) {
         List<double[]> out = new ArrayList<>();
-        for (int i = 0; i < line.length(); i++) out.add(new double[]{line.getJSONArray(i).getDouble(1), line.getJSONArray(i).getDouble(0)});
-        if (out.size() < 2) throw new IOException("No road");
+        int[] at = {0, 0};
+        for (int i = 0, axis = 0; i < s.length(); axis = 1 - axis) {
+            int bits, shift = 0, v = 0;
+            do { bits = s.charAt(i++) - 63; v |= (bits & 31) << shift; shift += 5; } while (bits >= 32);
+            at[axis] += (v & 1) != 0 ? ~(v >> 1) : v >> 1;
+            if (axis == 1) out.add(new double[]{at[0] / 1e6, at[1] / 1e6});
+        }
+        return out;
+    }
+
+    private static long lastMapCall;
+
+    /** The free map service allows one request a second. A passing failure gets one more try. */
+    private static synchronized String map(String path) throws Exception {
+        for (int attempt = 0; ; attempt++) {
+            long wait = lastMapCall + 1100 * (attempt + 1) - System.currentTimeMillis();
+            if (wait > 0) Thread.sleep(Math.min(wait, 2200));
+            try { return http(MAP + path, null, null, 12000); }
+            catch (IOException e) { if (attempt > 0) throw e; }
+            finally { lastMapCall = System.currentTimeMillis(); }
+        }
+    }
+
+    /** The areas and malls around these roads. */
+    static List<Trip.Area> areas(List<Trip.Route> roads) throws Exception {
+        double n = -90, s = 90, e = -180, w = 180;
+        for (Trip.Route r : roads) for (double[] at : r.line) {
+            n = Math.max(n, at[0]); s = Math.min(s, at[0]); e = Math.max(e, at[1]); w = Math.min(w, at[1]);
+        }
+        return areas(n + .008, s - .008, e + .008, w - .008, "place=suburb", "place=town", "place=village", "shop=mall");
+    }
+
+    private static List<Trip.Area> areas(double n, double s, double e, double w, String... kinds) throws Exception {
+        List<Trip.Area> out = new ArrayList<>();
+        for (String kind : kinds) {
+            StringBuilder seen = new StringBuilder();
+            for (int page = 0; page < 3; page++) { // 40 at a time
+                JSONArray found = new JSONArray(map(String.format(Locale.US, "search?format=jsonv2&limit=40&bounded=1&accept-language=en"
+                        + "&viewbox=%.3f,%.3f,%.3f,%.3f&q=%s", w, n, e, s, URLEncoder.encode("[" + kind + "]", "UTF-8"))
+                        + (seen.length() == 0 ? "" : "&exclude_place_ids=" + seen)));
+                for (int i = 0; i < found.length(); i++) {
+                    JSONObject r = found.getJSONObject(i);
+                    seen.append(seen.length() == 0 ? "" : ",").append(r.getLong("place_id"));
+                    String name = r.optString("name");
+                    if (!name.isEmpty() && !name.matches("(Ward|Zone) ?\\d.*"))
+                        out.add(new Trip.Area(name, r.getDouble("lat"), r.getDouble("lon"), kind.startsWith("shop")));
+                }
+                if (found.length() < 40) break;
+            }
+        }
         return out;
     }
 
@@ -111,7 +207,7 @@ final class Net {
         JSONArray out = new JSONArray(), found = new JSONArray();
         String box = near == null ? "" : String.format(Locale.US, "&viewbox=%.2f,%.2f,%.2f,%.2f",
                 near.lon - .5, near.lat + .5, near.lon + .5, near.lat - .5);
-        try { found = new JSONArray(http(MAP + "search?format=jsonv2&limit=6&accept-language=en" + box + "&q=" + q, null, null, 12000)); }
+        try { found = new JSONArray(map("search?format=jsonv2&limit=6&accept-language=en" + box + "&q=" + q)); }
         catch (Exception e) { if (near == null) throw e; }
         for (int i = 0; i < found.length(); i++) {
             JSONObject r = found.getJSONObject(i);
@@ -129,17 +225,24 @@ final class Net {
         return out;
     }
 
+    /** The nearest named area. The official address is no help in Chennai: it gives wards and zones instead. */
     static String areaName(double lat, double lon) throws Exception {
-        return area(new JSONObject(http(String.format(Locale.US, MAP + "reverse?format=jsonv2&zoom=14&accept-language=en&lat=%.5f&lon=%.5f",
-                lat, lon), null, null, 10000)));
+        String best = "";
+        double nearest = 2.5;
+        for (Trip.Area a : areas(lat + .025, lat - .025, lon + .025, lon - .025, "place=suburb", "place=village")) {
+            double d = Trip.km(new double[]{lat, lon}, new double[]{a.lat, a.lon});
+            if (d < nearest) { nearest = d; best = a.name; }
+        }
+        return !best.isEmpty() ? best : area(new JSONObject(map(String.format(Locale.US,
+                "reverse?format=jsonv2&zoom=14&accept-language=en&lat=%.5f&lon=%.5f", lat, lon))));
     }
 
-    /** The everyday area name; Chennai's map also has numbered wards and zones, which nobody uses. */
+    /** An area name from an address, without Chennai's numbered wards and zones: a zone's name is often a far-off area. */
     static String area(JSONObject place) {
         JSONObject a = place.optJSONObject("address");
         if (a != null) for (String k : new String[]{"neighbourhood", "quarter", "village", "suburb", "town", "city_district", "city", "county"}) {
-            String s = a.optString(k).replaceFirst("^Zone \\d+ ", "");
-            if (!s.isEmpty() && !s.matches("(Ward|Zone) .*")) return s;
+            String s = a.optString(k);
+            if (!s.isEmpty() && !s.matches("(Ward|Zone) ?\\d.*")) return s;
         }
         return "";
     }

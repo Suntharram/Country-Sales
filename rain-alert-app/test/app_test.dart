@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 late Map<String, dynamic> state;
 late Map<String, dynamic> forecast;
-Map<String, dynamic>? trip;
+Map<String, dynamic>? trip, otherRoad;
 final calls = <MethodCall>[];
 
 Map<String, dynamic> hour(String t, int chance, double mm) =>
@@ -36,7 +36,7 @@ void main() {
       'here_on': true, 'home_on': true, 'work_on': true, 'from': 8, 'until': 21, 'cloudy_car': true,
       'here_lat': 13.08, 'here_lon': 80.27, 'home_lat': 13.01, 'home_lon': 80.22, 'notifications': true, 'battery': false,
     };
-    trip = null;
+    trip = otherRoad = null;
     forecast = {
       'place': 'Test town', 'rain': true, 'minutes': 25, 'start': '3:15 PM', //
       'line': 'Medium rain until about 5 PM.', 'vehicle': 'Take your car.',
@@ -68,7 +68,17 @@ void main() {
         case 'test' || 'useLocation':
           return true;
         case 'trip':
-          return trip == null ? null : jsonEncode(trip);
+          return trip == null
+              ? null
+              : jsonEncode({
+                  'chosen': 0,
+                  'routes': [
+                    {...trip!, 'minutes': 56, 'km': 17, 'via': 'Middle Town'},
+                    if (otherRoad != null) {...otherRoad!, 'minutes': 58, 'km': 18, 'via': 'Other Town'},
+                  ],
+                });
+        case 'googlePick':
+          return jsonEncode({'name': 'Google Office', 'lat': 12.97, 'lon': 80.23});
         case 'search' when c.arguments == 'nothing':
           return '[]';
         case 'search':
@@ -189,8 +199,45 @@ void main() {
     expect(find.text('Rain 3 PM, 60%'), findsOneWidget);
     expect(find.text('On the way, 10 km'), findsOneWidget);
     expect(find.bySemanticsLabel('Tired sun behind a cloud'), findsOneWidget);
-    await t.pump(const Duration(seconds: 13)); // asks once more for area names
-    expect(calls.where((c) => c.method == 'trip').length, 2);
+  });
+
+  testWidgets('another road can be chosen', (t) async {
+    forecast.addAll({'rain': false, 'minutes': -1, 'line': '', 'vehicle': 'Take your bike.'});
+    trip = {
+      'car': true, 'state': 2, 'tomorrow': false, 'title': '', 'vehicle': 'Take your car.', //
+      'stops': [stop('Area A', 0, 0), stop('Middle Town', 5, 2, '3 PM', 60), stop('Area B', 17, 0)],
+    };
+    otherRoad = {
+      'car': false, 'state': 0, 'tomorrow': false, 'title': '', 'vehicle': 'Take your bike.', //
+      'stops': [stop('Area A', 0, 0), stop('Other Town', 6, 0), stop('Area B', 18, 0)],
+    };
+    await open(t);
+    await shot(t, '15-roads');
+    expect(find.text('Take your car'), findsOneWidget);
+    await t.ensureVisible(find.text('Via Other Town'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Via Other Town'));
+    await t.pumpAndSettle();
+    expect(state['route'], 1);
+    expect(find.text('Take your bike'), findsOneWidget);
+    expect(find.text('Other Town'), findsOneWidget);
+  });
+
+  testWidgets('a name the small map does not know opens Google Maps', (t) async {
+    await open(t);
+    await t.drag(find.byType(ListView), const Offset(0, -2000));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Work'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), 'nothing');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    expect(calls.lastWhere((c) => c.method == 'googlePick').arguments, 'nothing');
+    expect(find.text('Google Office'), findsOneWidget);
+    await shot(t, '16-google-pick');
+    await t.tap(find.text('Save as Work'));
+    await t.pumpAndSettle();
+    expect(state['work'], 'Google Office');
   });
 
   testWidgets('the sun dances when dry and droops in rain', (t) async {

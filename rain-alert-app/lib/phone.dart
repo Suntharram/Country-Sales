@@ -29,7 +29,7 @@ class Phone {
     return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
   }
 
-  /// Home, the road and Work together; null until both are chosen.
+  /// Every road from Home to Work with its weather: {chosen, routes}; null until both are chosen.
   static Future<Map<String, dynamic>?> trip() async {
     final s = await _channel.invokeMethod<String>('trip');
     return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
@@ -48,6 +48,12 @@ class Phone {
       _channel.invokeMethod('savePlace', {'id': id, 'name': name, 'lat': lat, 'lon': lon});
   static Future<List<double>?> whereAmI() async =>
       (await _channel.invokeMethod<List<Object?>>('whereAmI'))?.cast<double>();
+  /// Google Maps inside the app; the place that was tapped there, or null.
+  static Future<Map<String, dynamic>?> googlePick(String query) async {
+    final s = await _channel.invokeMethod<String>('googlePick', query);
+    return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
+  }
+
   static Future<void> openGoogleMaps(String query) => _channel.invokeMethod('openGoogleMaps', query);
   static Future<bool> useLocation() async => await _channel.invokeMethod<bool>('useLocation') ?? false;
   static Future<bool> test() async => await _channel.invokeMethod<bool>('test') ?? false;

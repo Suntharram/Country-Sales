@@ -9,7 +9,7 @@ import 'phone.dart';
 Future<bool> choosePlace(BuildContext context, String id) async =>
     await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => MapScreen(id: id))) ?? false;
 
-/// Search, move the map under the pin, or bring a place from Google Maps.
+/// Search, move the map under the pin, or tap a place on Google Maps.
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key, this.id, this.shared = false});
 
@@ -91,9 +91,15 @@ class _MapScreenState extends State<MapScreen> {
     await _try(() async {
       final found = await Phone.search(q);
       if (!mounted) return;
-      if (found.isEmpty) toast(context, 'Not found here. Try "Google Maps" below.');
       setState(() => _found = found);
+      if (found.isEmpty) await _pick(); // Google knows more offices and shops
     });
+  }
+
+  /// Google Maps inside the app: tapping a place there puts the pin on it.
+  Future<void> _pick() async {
+    final place = await Phone.googlePick(_search.text.trim());
+    if (mounted && place != null) _show(place);
   }
 
   Future<void> _locate() => _try(() async {
@@ -118,10 +124,10 @@ class _MapScreenState extends State<MapScreen> {
     final go = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Use your Google Maps'),
+        title: const Text('Your saved places'),
         content: const Text(
           '1. Google Maps opens with your own account.\n'
-          '2. Search for your office, or tap Saved and open a saved place.\n'
+          '2. Tap Saved and open your place.\n'
           '3. Tap Share, then choose Rain alert.\n\n'
           'The place then appears on this map.',
           style: TextStyle(fontSize: 16, height: 1.5),
@@ -290,8 +296,11 @@ class _MapScreenState extends State<MapScreen> {
               onTap: _busy || _start == null ? null : _save,
             ),
             const SizedBox(height: 8),
-            OutlinePill(label: 'Google Maps and saved places', onTap: _google),
-            const SizedBox(height: 8),
+            OutlinePill(label: 'Search on Google Maps', onTap: _busy ? null : () => _try(_pick)),
+            TextButton(
+              onPressed: _google,
+              child: const Text('My saved places in Google Maps', style: TextStyle(fontSize: 16, color: C.navy)),
+            ),
             const Text('Map © OpenStreetMap contributors', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: C.muted)),
           ],
         ),

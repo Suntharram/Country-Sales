@@ -69,7 +69,7 @@ class RoadMap extends StatelessWidget {
                             ? CircleAvatar(
                                 backgroundColor: C.navy,
                                 foregroundColor: Colors.white,
-                                child: Icon(i == 0 ? Icons.home_rounded : Icons.work_rounded, size: 17),
+                                child: Icon(i == 0 ? Icons.trip_origin_rounded : Icons.location_on_rounded, size: 17),
                               )
                             : Center(
                                 child: Container(

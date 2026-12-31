@@ -5,55 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'design.dart';
 import 'phone.dart';
 
-const _titles = {'home': 'Home', 'work': 'Work', 'here': 'My area', 'via': 'Way to work'};
-
-/// Chooses 'here', 'home', 'work' or 'via' on Google Maps. True when a place was saved.
-Future<bool> choosePlace(BuildContext context, String id) async {
-  _MapScreenState._lastId = id == 'via' ? 'work' : id; // where a place shared from Google Maps should go
-  final mine = await askTwo(context, 'My Google Maps', 'Quick search without account');
-  if (mine == null || !context.mounted) return false;
-  Map<String, dynamic>? place;
-  try {
-    place = mine ? await Phone.googleTab(id) : await Phone.googlePick('');
-    if (place == null || !context.mounted) return false;
-    if (place['other'] != true && place['unsure'] != true) {
-      await Phone.savePlace(id, place['name'], (place['lat'] as num).toDouble(), (place['lon'] as num).toDouble());
-      if (context.mounted) toast(context, '${_titles[id]} saved${place['name'] == '' ? '' : ': ${place['name']}'}');
-      return true;
-    }
-  } catch (e) {
-    if (context.mounted) toast(context, errorText(e));
-  }
-  if (!context.mounted) return false;
-  // Not sure of the exact spot: let the person check the pin.
-  final check = place?['unsure'] == true ? place : null;
-  return await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => MapScreen(id: id, place: check))) ?? false;
-}
-
-/// Two choices from the bottom of the screen: true for the first, false for the second, null for neither.
-Future<bool?> askTwo(BuildContext context, String first, String second) => showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: Colors.white,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 12,
-            children: [
-              PillButton(
-                label: first,
-                background: C.yellow,
-                foreground: C.navy,
-                onTap: () => Navigator.pop(context, true),
-              ),
-              OutlinePill(label: second, onTap: () => Navigator.pop(context, false)),
-            ],
-          ),
-        ),
-      ),
-    );
+const _titles = {'home': 'From', 'work': 'To', 'here': 'My area'};
 
 /// Search, move the map under the pin, or tap a place on Google Maps.
 class MapScreen extends StatefulWidget {
@@ -74,7 +26,7 @@ class MapScreen extends StatefulWidget {
 class _MapScreenState extends State<MapScreen> {
   final _map = MapController();
   final _search = TextEditingController();
-  static String _lastId = 'home'; // so a place shared back from Google Maps lands where it was wanted
+  static String _lastId = 'work'; // so a place shared back from Google Maps lands where it was wanted
 
   late String _id = widget.id ?? _lastId;
   LatLng? _start;
@@ -86,6 +38,7 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.id case final id? when id != 'via') _lastId = id;
     _open();
   }
 
@@ -341,7 +294,7 @@ class _MapScreenState extends State<MapScreen> {
             const Text('Move the map to place the pin exactly', style: rowNote),
             const SizedBox(height: 12),
             PillButton(
-              label: 'Save as ${_titles[_id]}',
+              label: 'Use this place',
               background: C.yellow,
               foreground: C.navy,
               onTap: _busy || _start == null ? null : _save,

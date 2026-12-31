@@ -299,7 +299,7 @@ final class Trip {
     @Override public String toString() {
         StringBuilder out = new StringBuilder();
         for (Stop s : stops) out.append(String.format(Locale.ENGLISH, "%s at %.0f km: %s%s\n",
-                s == home() ? "Home" : s == work() ? "Work" : s.at.name.isEmpty() ? "On the way" : s.at.name, s.km,
+                s.at.name.isEmpty() ? "On the way" : s.at.name, s.km,
                 s.state == RAIN ? "rain" : s.state == CLOUDY ? "thick cloud" : "dry",
                 s.when == null ? "" : " from " + Words.clock(s.when)));
         return out.toString();

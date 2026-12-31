@@ -283,7 +283,7 @@ final class Net {
 
     private static String context(Forecast f, Trip t) {
         return "Place: " + f.place + ". Time now: " + Words.clock(f.now) + ". Hourly rain forecast for the rest of today:\n"
-                + f.table() + (t == null ? "" : "Trip from Home to Work during travel hours:\n" + t)
+                + f.table() + (t == null ? "" : "Trip from " + t.home().at.name + " to " + t.work().at.name + " during travel hours:\n" + t)
                 + "Decision already made by the app: " + (t == null ? Words.daily(f) : Words.trip(t)).title("en") + ".\n";
     }
 

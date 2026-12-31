@@ -105,7 +105,7 @@ class RoundIconButton extends StatelessWidget {
   final String tooltip;
   final Color background;
   final Color foreground;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) => IconButton(
@@ -218,7 +218,7 @@ class SettingRow extends StatelessWidget {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [Text(title, style: rowTitle), Text(note, style: rowNote)],
+                  children: [Text(title, style: rowTitle), if (note.isNotEmpty) Text(note, style: rowNote)],
                 ),
               ),
               const SizedBox(width: 8),

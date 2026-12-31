@@ -18,7 +18,7 @@ class Phone {
   static Future<Map<String, dynamic>> set(Map<String, Object> values) => _state('set', values);
   static Future<Map<String, dynamic>> removeKey() => _state('removeKey');
 
-  /// Forecast for 'here', 'home' or 'work'; null if that place is not chosen.
+  /// Forecast for 'here', 'home' (From) or 'work' (To); null if that place is not chosen.
   static Future<Map<String, dynamic>?> forecast(String place) async {
     final s = await _channel.invokeMethod<String>('forecast', place);
     return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
@@ -29,7 +29,7 @@ class Phone {
     return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
   }
 
-  /// Every road from Home to Work with its weather: {chosen, routes}; null until both are chosen.
+  /// Every road from the start to the destination with its weather: {chosen, routes}; null until both are chosen.
   static Future<Map<String, dynamic>?> trip() async {
     final s = await _channel.invokeMethod<String>('trip');
     return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
@@ -62,8 +62,11 @@ class Phone {
 
   static Future<void> openGoogleMaps(String query) => _channel.invokeMethod('openGoogleMaps', query);
 
+  /// From becomes To, and To becomes From.
+  static Future<void> swap() => _channel.invokeMethod('swap');
+
   /// Asks for permission and to turn location on if needed. Null when it worked, else what to tell the person.
-  static Future<String?> useLocation() async => switch (await _channel.invokeMethod<String>('useLocation')) {
+  static Future<String?> useLocation([String id = 'here']) async => switch (await _channel.invokeMethod<String>('useLocation', id)) {
         'ok' => null,
         'denied' => 'Allow location for Rain alert, then try again.',
         'blocked' => 'Tap Permissions, Location, then allow it. Then come back and try again.',

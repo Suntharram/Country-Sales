@@ -1,218 +1,253 @@
 import 'dart:math';
+import 'dart:ui' as ui;
 
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
 
-/// A cartoon sun over the umbrella. It dances on dry days, and droops when it is raining or cloudy.
+/// The 3D pictures, decoded once for the whole app.
+class SunImages {
+  static Map<String, ui.Image>? all;
+
+  static Future<void> load() async {
+    if (all != null) return;
+    final out = <String, ui.Image>{};
+    for (final n in const ['sun_body', 'sun_body_dull', 'sun_rays', 'sun_rays_dull', 'umbrella', 'cloud']) {
+      final data = await rootBundle.load('images/$n.webp');
+      final codec = await ui.instantiateImageCodec(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+      out[n] = (await codec.getNextFrame()).image;
+    }
+    all = out;
+  }
+}
+
+void _picture(Canvas canvas, String name, Rect at, [double opacity = 1]) {
+  final image = SunImages.all![name]!;
+  canvas.drawImageRect(
+    image,
+    Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
+    at,
+    Paint()
+      ..filterQuality = FilterQuality.medium
+      ..color = Color.fromRGBO(0, 0, 0, opacity),
+  );
+}
+
+/// A clock for the drawings. It stands still when the phone's "remove animations" setting is on.
+mixin _Moving<T extends StatefulWidget> on State<T>, SingleTickerProviderStateMixin<T> {
+  final time = ValueNotifier<double>(.45);
+  late final Ticker _ticker = createTicker(_tick);
+  Duration _last = Duration.zero;
+  bool still = false;
+
+  void _tick(Duration now) {
+    final dt = min(.05, (now - _last).inMicroseconds / 1e6);
+    _last = now;
+    step(dt);
+    time.value += dt;
+  }
+
+  void step(double seconds) {}
+
+  @override
+  void initState() {
+    super.initState();
+    if (SunImages.all == null) {
+      SunImages.load().then((_) {
+        if (mounted) setState(() {});
+      }, onError: (Object _) {}); // the forecast matters more than the picture
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    still = MediaQuery.disableAnimationsOf(context);
+    if (still) {
+      _ticker.stop();
+    } else if (!_ticker.isActive) {
+      _last = Duration.zero;
+      _ticker.start();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    time.dispose();
+    super.dispose();
+  }
+}
+
+/// A 3D sun dancing on an umbrella. It turns dull behind a cloud when the trip is not dry,
+/// and rain falls on the umbrella when it rains.
 class SunScene extends StatefulWidget {
   const SunScene({super.key, required this.happy, required this.raining});
 
   final bool happy;
   final bool raining;
 
-  static const size = Size(342, 440);
+  static const size = Size(360, 490);
 
   @override
   State<SunScene> createState() => _SunSceneState();
 }
 
-class _SunSceneState extends State<SunScene> with SingleTickerProviderStateMixin {
-  late final _clock = AnimationController(vsync: this, duration: const Duration(seconds: 6));
+class _SunSceneState extends State<SunScene> with SingleTickerProviderStateMixin, _Moving {
+  // 0 to 1, in between while the weather changes.
+  late double _dull = widget.happy ? 0 : 1;
+  late double _rain = widget.raining ? 1 : 0;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Respect the phone's "remove animations" setting.
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _clock.value = .04;
-    } else if (!_clock.isAnimating) {
-      _clock.repeat();
+  void step(double seconds) {
+    final s = seconds / 1.1;
+    _dull += ((widget.happy ? 0 : 1) - _dull).clamp(-s, s);
+    _rain += ((widget.raining ? 1 : 0) - _rain).clamp(-s, s);
+  }
+
+  static double _smooth(double v) => v * v * (3 - 2 * v);
+
+  @override
+  Widget build(BuildContext context) {
+    if (still) {
+      _dull = widget.happy ? 0 : 1;
+      _rain = widget.raining ? 1 : 0;
     }
-  }
-
-  @override
-  void dispose() {
-    _clock.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-        container: true,
-        image: true,
-        label: widget.happy ? 'Happy dancing sun' : (widget.raining ? 'Tired sun in the rain' : 'Tired sun behind a cloud'),
-        child: RepaintBoundary(
-          child: FittedBox(
-            child: CustomPaint(size: SunScene.size, painter: _ScenePainter(_clock, widget.happy, widget.raining)),
-          ),
+    return Semantics(
+      container: true,
+      image: true,
+      label: widget.happy
+          ? 'Bright sun dancing on an umbrella'
+          : (widget.raining ? 'Rain falling on an umbrella, dull sun behind a cloud' : 'Dull sun behind a cloud'),
+      child: RepaintBoundary(
+        child: FittedBox(
+          child: SunImages.all == null
+              ? SizedBox.fromSize(size: SunScene.size)
+              : CustomPaint(
+                  size: SunScene.size,
+                  painter: _ScenePainter(time, () => _smooth(_dull), () => _smooth(_rain)),
+                ),
         ),
-      );
+      ),
+    );
+  }
 }
 
 class _ScenePainter extends CustomPainter {
-  _ScenePainter(this.clock, this.happy, this.raining) : super(repaint: clock);
+  _ScenePainter(this.time, this.dull, this.rain) : super(repaint: time);
 
-  final Animation<double> clock;
-  final bool happy;
-  final bool raining;
-
-  /// A wave that repeats a whole number of times per loop, so the loop has no jump.
-  double _wave(int times, [double shift = 0]) => sin(2 * pi * (clock.value * times + shift));
-
-  Paint _line(Color c, double width) => Paint()
-    ..color = c
-    ..style = PaintingStyle.stroke
-    ..strokeWidth = width
-    ..strokeCap = StrokeCap.round;
+  final ValueNotifier<double> time;
+  final double Function() dull, rain;
 
   @override
   void paint(Canvas canvas, Size size) {
-    happy ? _dancing(canvas) : _tired(canvas);
-    if (raining) _rain(canvas);
-    canvas.save();
-    canvas.translate(0, 150);
-    const UmbrellaPainter(canopy: C.yellow, panel: C.amber, handle: C.cloud, drops: null)
-        .paint(canvas, const Size(342, 290));
-    canvas.restore();
-    if (raining) _splashes(canvas);
-  }
+    final t = time.value, k = dull(), wet = rain();
+    canvas.translate(0, 30); // room above for the hop and the glow
+    final dance = 1 - k;
 
-  void _rays(Canvas canvas, Color color, double turn, double length) {
-    for (var i = 0; i < 12; i++) {
-      final a = turn + i * pi / 6;
-      final d = Offset(cos(a), sin(a));
-      canvas.drawLine(d * 58, d * (58 + (i.isEven ? length : length * .6)), _line(color, 8));
-    }
-  }
+    // Dance: sway left and right, hop, squash on landing.
+    final beat = t * pi * 2 / 1.9;
+    final sway = sin(beat), hop = sway.abs();
+    final squash = pow(1 - hop, 4) * .10 * dance;
+    final sunX = 180 + 20 * sway * dance + 84 * k;
+    final footY = 216 - 18 * hop * dance - 70 * k + 2 * sin(t * 1.1) * k;
+    final tilt = .24 * sway * dance + .03 * sin(t * 1.1) * k;
+    final big = 204 - 26 * k;
 
-  void _dancing(Canvas canvas) {
-    final sway = _wave(5);
-    final hop = _wave(5).abs() * 12;
-    canvas.save();
-    canvas.translate(171 + sway * 14, 92 - hop);
-    canvas.rotate(sway * .2);
-    _rays(canvas, C.amber, clock.value * pi / 2, 20 + 4 * _wave(10));
-
-    // Arms wave in turn, legs step on the umbrella.
-    final limb = _line(C.amber, 8);
-    for (final side in const [-1.0, 1.0]) {
-      final up = side * sway * 26;
-      canvas.drawPath(
-        Path()
-          ..moveTo(side * 44, 8)
-          ..quadraticBezierTo(side * 74, 20 - up, side * 90, -18 - up),
-        limb,
-      );
-      canvas.drawCircle(Offset(side * 90, -18 - up), 8, Paint()..color = C.yellow);
-      final step = max(0.0, side * sway) * 12;
-      canvas.drawPath(
-        Path()
-          ..moveTo(side * 16, 44)
-          ..quadraticBezierTo(side * 30, 60 - step, side * 20, 76 - step)
-          ..relativeLineTo(side * 14, 0),
-        limb,
+    // Glow behind the bright sun.
+    if (dance > .01) {
+      final center = Offset(sunX, footY - big * .46);
+      final r = 130 + 4 * sin(beat * 2);
+      canvas.drawCircle(
+        center,
+        r,
+        Paint()
+          ..shader = ui.Gradient.radial(center, r, [
+            Color.fromRGBO(255, 214, 90, .75 * dance),
+            Color.fromRGBO(255, 190, 60, .28 * dance),
+            const Color.fromRGBO(255, 190, 60, 0),
+          ], [30 / r, .5 + 15 / r, 1]),
       );
     }
-    canvas.drawCircle(Offset.zero, 50, Paint()..color = C.yellow);
 
-    final ink = _line(C.navy, 5);
-    final blink = _wave(2) > .97;
-    for (final x in const [-17.0, 17.0]) {
-      blink
-          ? canvas.drawLine(Offset(x - 6, -8), Offset(x + 6, -8), ink)
-          : canvas.drawCircle(Offset(x, -8), 6.5, Paint()..color = C.navy);
-      if (!blink) canvas.drawCircle(Offset(x + 2, -10.5), 2.2, Paint()..color = Colors.white);
-      canvas.drawCircle(Offset(x * 1.8, 8), 7, Paint()..color = const Color(0x80FF7A59));
-    }
-    canvas.drawPath(
-      Path()
-        ..moveTo(-18, 10)
-        ..quadraticBezierTo(0, 38, 18, 10)
-        ..close(),
-      Paint()..color = C.navy,
-    );
-    canvas.restore();
-  }
-
-  void _tired(Canvas canvas) {
-    final breath = _wave(2);
-    const dull = Color(0xFFD9B25A);
+    // Sun: the rays turn slowly, the body tilts with the dance.
     canvas.save();
-    // The head hangs to one side and sinks with every breath.
-    canvas.translate(126, 98 + breath * 5);
-    canvas.rotate(-.32 + breath * .04);
-    _rays(canvas, const Color(0xFFA98F55), .1, 10 + breath * 2);
-    final limb = _line(const Color(0xFFA98F55), 8);
-    for (final side in const [-1.0, 1.0]) {
-      canvas.drawPath(
-        Path()
-          ..moveTo(side * 42, 22)
-          ..quadraticBezierTo(side * 60, 36, side * 54, 66 + breath * 3),
-        limb,
-      );
-    }
-    canvas.drawCircle(Offset.zero, 50, Paint()..color = dull);
-
-    final ink = _line(C.navy, 5);
-    for (final x in const [-17.0, 17.0]) {
-      canvas.drawArc(Rect.fromCenter(center: Offset(x, -2), width: 18, height: 12), 0, pi, false, ink); // sleepy eyes
-      canvas.drawLine(Offset(x - 8 * x.sign, -20), Offset(x + 8 * x.sign, -13), _line(C.navy, 4)); // worried brows
-    }
-    canvas.drawPath(
-      Path()
-        ..moveTo(-12, 28)
-        ..quadraticBezierTo(0, 16, 12, 28),
-      ink,
-    );
-    // A drop of sweat slides down.
-    final slide = (clock.value * 2) % 1;
-    canvas.drawOval(
-      Rect.fromCenter(center: Offset(38, -24 + slide * 34), width: 9, height: 14),
-      Paint()..color = C.rain.withValues(alpha: 1 - slide * .8),
-    );
+    canvas.translate(sunX, footY);
+    canvas.rotate(tilt);
+    canvas.scale(1 + squash, 1 - squash);
+    canvas.translate(0, -big * .46);
+    canvas.save();
+    canvas.rotate(t * (.35 * dance + .05));
+    _blend(canvas, 'sun_rays', big * (1 + .035 * sin(beat * 2) * dance), k);
+    canvas.restore();
+    _blend(canvas, 'sun_body', big * .576, k);
     canvas.restore();
 
-    final drift = _wave(1) * 6;
-    final cloud = Paint()..color = C.cloudDark;
-    for (final (x, y, r) in const [(178.0, 58.0, 30.0), (218.0, 40.0, 40.0), (262.0, 58.0, 30.0)]) {
-      canvas.drawCircle(Offset(x + drift, y), r, cloud);
-    }
-    canvas.drawRRect(
-      RRect.fromLTRBR(152 + drift, 50, 290 + drift, 90, const Radius.circular(20)),
-      cloud,
-    );
+    // Umbrella: rocks with the dance, trembles in the rain.
+    canvas.save();
+    canvas.translate(180, 440);
+    canvas.rotate(-.028 * sway * dance + .007 * sin(t * 17) * wet);
+    _picture(canvas, 'umbrella', const Rect.fromLTWH(-145, -275, 290, 290));
+    canvas.restore();
+
+    if (wet > .01) _drawRain(canvas, t, wet);
+    if (k > .01) _picture(canvas, 'cloud', Rect.fromLTWH(38 + 4 * sin(t * .8) - 60 * dance, -38, 270, 270), k);
   }
 
-  void _rain(Canvas canvas) {
-    final drop = _line(C.rain, 5);
-    for (var i = 0; i < 16; i++) {
-      final x = 22.0 + i * 20;
-      final fall = (clock.value * 9 + (i * 7 % 16) / 16) % 1;
-      // The umbrella is a half circle around (171, 322): drops above it stop at the cloth.
-      final dx = (x - 171).abs();
-      final ground = dx < 118 ? 322 - sqrt(120 * 120 - dx * dx) : 420.0;
-      final y = 104 + fall * (ground - 104 - 22);
-      if (ground - 126 > 10) canvas.drawLine(Offset(x, y), Offset(x - 5, y + 18), drop);
-    }
+  static void _blend(Canvas canvas, String name, double size, double k) {
+    final at = Rect.fromCenter(center: Offset.zero, width: size, height: size);
+    _picture(canvas, name, at);
+    if (k > 0) _picture(canvas, '${name}_dull', at, k);
   }
 
-  void _splashes(Canvas canvas) {
-    for (var i = 0; i < 5; i++) {
-      final t = (clock.value * 9 + i / 5) % 1;
-      final a = pi + pi * (i + .8) / 5.6;
-      final at = Offset(171 + 122 * cos(a), 322 + 122 * sin(a));
-      final paint = _line(C.rain.withValues(alpha: 1 - t), 3.5);
-      canvas.drawLine(at + Offset(-4 - 8 * t, -4 - 8 * t), at + Offset(-7 - 10 * t, -7 - 10 * t), paint);
-      canvas.drawLine(at + Offset(4 + 8 * t, -4 - 8 * t), at + Offset(7 + 10 * t, -7 - 10 * t), paint);
+  /// Height of the umbrella's cloth at x, or the ground outside it.
+  static double _surface(double x) {
+    final d = (x - 180).abs() / 111;
+    return d < 1 ? 306 - 82 * sqrt(1 - d * d) : 436;
+  }
+
+  static void _drawRain(Canvas canvas, double t, double k) {
+    const top = 136.0;
+    for (var i = 0; i < 54; i++) {
+      final baseX = 58 + 236 * ((i * .618034) % 1);
+      final fall = (_surface(baseX) - top) / 430;
+      final period = fall + .30;
+      final cycle = t / period + (i * .754878) % 1;
+      final at = (cycle % 1) * period;
+      final x = baseX + 5 * sin(cycle.floor() * 12.9898 + i);
+      final end = _surface(x);
+      if (at < fall) {
+        final y = top + (end - top) * (at / fall);
+        canvas.drawLine(
+          Offset(x, max(top, y - 20)),
+          Offset(x, y),
+          Paint()
+            ..strokeWidth = 3.2
+            ..strokeCap = StrokeCap.round
+            ..shader = ui.Gradient.linear(Offset(x, y - 20), Offset(x, y),
+                [const Color.fromRGBO(214, 236, 255, 0), Color.fromRGBO(226, 242, 255, .95 * k)]),
+        );
+      } else {
+        final p = (at - fall) / .30; // splash, 0 to 1
+        final paint = Paint()..color = Color.fromRGBO(226, 242, 255, (.95 * (1 - p) * k).clamp(0, 1));
+        for (final side in const [-.7, .35, 1.2]) {
+          canvas.drawCircle(
+            Offset(x + (x < 180 ? -1 : 1) * side * 13 * p, end - 26 * p * (1 - p) * (1.3 - side.abs() * .4) * 1.6 + 3 * p),
+            2.5 * (1 - .5 * p),
+            paint,
+          );
+        }
+      }
     }
   }
 
   @override
-  bool shouldRepaint(_ScenePainter old) => old.happy != happy || old.raining != raining;
+  bool shouldRepaint(_ScenePainter old) => true;
 }
 
-/// A small smiling sun that opens its eyes, looks around and blinks.
+/// The same sun, small, with open eyes that look around and blink.
 class SunFace extends StatefulWidget {
   const SunFace({super.key, this.size = 40, this.shift = 0});
 
@@ -225,64 +260,44 @@ class SunFace extends StatefulWidget {
   State<SunFace> createState() => _SunFaceState();
 }
 
-class _SunFaceState extends State<SunFace> with SingleTickerProviderStateMixin {
-  late final _clock = AnimationController(vsync: this, duration: const Duration(seconds: 5));
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _clock.stop();
-    } else if (!_clock.isAnimating) {
-      _clock.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _clock.dispose();
-    super.dispose();
-  }
-
+class _SunFaceState extends State<SunFace> with SingleTickerProviderStateMixin, _Moving {
   @override
   Widget build(BuildContext context) => RepaintBoundary(
-        child: CustomPaint(size: Size.square(widget.size), painter: _FacePainter(_clock, widget.shift)),
+        child: SunImages.all == null
+            ? SizedBox.square(dimension: widget.size)
+            : CustomPaint(size: Size.square(widget.size), painter: _FacePainter(time, widget.shift)),
       );
 }
 
 class _FacePainter extends CustomPainter {
-  _FacePainter(this.clock, this.shift) : super(repaint: clock);
+  _FacePainter(this.time, this.shift) : super(repaint: time);
 
-  final Animation<double> clock;
+  final ValueNotifier<double> time;
   final double shift;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.translate(size.width / 2, size.height / 2);
     canvas.scale(size.width / 100);
-    final t = (clock.value + shift) % 1;
-    final rays = Paint()
-      ..color = C.amber
-      ..strokeWidth = 7
-      ..strokeCap = StrokeCap.round;
-    for (var i = 0; i < 10; i++) {
-      final a = i * pi / 5 + clock.value * pi / 5;
-      canvas.drawLine(Offset(cos(a), sin(a)) * 37, Offset(cos(a), sin(a)) * 45, rays);
-    }
-    canvas.drawCircle(Offset.zero, 29, Paint()..color = C.yellow);
+    canvas.save();
+    canvas.rotate(time.value * .3);
+    _picture(canvas, 'sun_rays', Rect.fromCenter(center: Offset.zero, width: 106, height: 106));
+    canvas.restore();
+    _picture(canvas, 'sun_body', Rect.fromCenter(center: Offset.zero, width: 62, height: 62));
+    final t = (time.value / 5 + shift) % 1;
     // Eyes stay open, except for a slow blink near the end of each round.
     final open = t > .86 ? (1 - sin((t - .86) / .14 * pi)).clamp(.08, 1.0) : 1.0;
     final look = sin(2 * pi * t) * 2;
-    for (final x in const [-10.0, 10.0]) {
-      final eye = Rect.fromCenter(center: Offset(x, -5), width: 14, height: 16 * open);
+    for (final x in const [-9.5, 9.5]) {
+      final eye = Rect.fromCenter(center: Offset(x, -4), width: 14, height: 16 * open);
       canvas.drawOval(eye, Paint()..color = Colors.white);
       canvas.save();
       canvas.clipPath(Path()..addOval(eye));
-      canvas.drawCircle(Offset(x + look, -4), 4.5, Paint()..color = C.navy);
+      canvas.drawCircle(Offset(x + look, -3), 4.5, Paint()..color = C.navy);
       canvas.restore();
     }
     canvas.drawArc(
-      const Rect.fromLTRB(-11, 1, 11, 17),
+      const Rect.fromLTRB(-10, 1, 10, 16),
       .15,
       pi - .3,
       false,

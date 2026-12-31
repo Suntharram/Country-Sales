@@ -2,8 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
 import 'logo.dart';
-import 'map.dart';
 import 'phone.dart';
+import 'place.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -97,9 +97,9 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                   ),
                 ]),
                 _card([
-                  _placeRow(s, 'home', 'Home'),
+                  _placeRow(s, 'home', 'From'),
                   divider,
-                  _placeRow(s, 'work', 'Work'),
+                  _placeRow(s, 'work', 'To'),
                   divider,
                   _TravelHours(
                     from: s['from'],
@@ -179,14 +179,14 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     final area = s[id] as String;
     return SettingRow(
       title: name,
-      note: area.isEmpty ? 'Tap to choose on the map' : area,
+      note: area.isEmpty ? 'Tap to choose' : area,
       onTap: () => _place(id),
       end: area.isEmpty ? null : AppSwitch(value: s['${id}_on'], onChanged: (v) => _set({'${id}_on': v})),
     );
   }
 }
 
-/// The hours in which Home, the road and Work must stay dry.
+/// The hours in which the whole trip must stay dry.
 class _TravelHours extends StatefulWidget {
   const _TravelHours({required this.from, required this.until, required this.onChanged});
 

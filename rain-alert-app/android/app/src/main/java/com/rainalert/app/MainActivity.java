@@ -144,7 +144,8 @@ public class MainActivity extends FlutterActivity {
             case "googlePick": pick(GooglePick.search(call.arguments(), prefs.place(Prefs.HERE)), "", r); break;
             case "googleTab": browse(call.arguments(), r); break;
             case "shared": shared(r); break;
-            case "useLocation": useLocation(r); break;
+            case "useLocation": useLocation(call.arguments(), r); break;
+            case "swap": prefs.swap(); r.success(null); break;
             case "followLocation": followLocation(r); break;
             case "directions": directions(); r.success(null); break;
             case "removeVia": prefs.p.edit().remove("via_place").putInt("route", 0).apply(); r.success(null); break;
@@ -227,11 +228,16 @@ public class MainActivity extends FlutterActivity {
         }
     }
 
-    /** Makes the phone's position the main place, under its area name. Answers how it went. */
-    private void useLocation(MethodChannel.Result r) {
+    /** Makes the phone's position the main place, and the start of the trip if asked for. Answers how it went. */
+    private void useLocation(String id, MethodChannel.Result r) {
         where.ask((result, l) -> {
             if (l == null) { r.success(result); return; }
-            later(r, () -> { here(l); return result; });
+            later(r, () -> {
+                here(l);
+                Prefs.Place at = prefs.place(Prefs.HERE);
+                if (Prefs.HOME.equals(id)) save(id, at.name, at.lat, at.lon);
+                return result;
+            });
         });
     }
 
@@ -250,6 +256,7 @@ public class MainActivity extends FlutterActivity {
         try { name = Net.areaName(l.getLatitude(), l.getLongitude()); } catch (Exception e) { android.util.Log.w("RainAlert", "No area name", e); }
         prefs.place(Prefs.HERE, name.isEmpty() ? "My location" : name, l.getLatitude(), l.getLongitude());
         prefs.p.edit().putBoolean("here_auto", true).apply();
+        startHere();
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
@@ -276,10 +283,18 @@ public class MainActivity extends FlutterActivity {
         startActivityForResult(new Intent(this, GooglePick.class).setData(page), PLACE);
     }
 
+    /** The first place that is chosen is also where the trip starts. */
+    private void startHere() {
+        Prefs.Place at = prefs.place(Prefs.HERE);
+        if (prefs.place(Prefs.HOME) == null) prefs.place(Prefs.HOME, at.name, at.lat, at.lon);
+    }
+
     private void save(String id, String name, double lat, double lon) {
         if (name.isEmpty()) try { name = Net.areaName(lat, lon); } catch (Exception e) { android.util.Log.w("RainAlert", "No area name", e); }
-        prefs.place(id, name.isEmpty() ? "Pinned place" : name, lat, lon);
-        if (Prefs.HERE.equals(id)) prefs.p.edit().putBoolean("here_auto", false).apply(); // chosen by hand: keep it
+        if (name.isEmpty()) name = "Pinned place";
+        prefs.place(id, name, lat, lon);
+        prefs.remember(name, lat, lon);
+        if (Prefs.HERE.equals(id)) { prefs.p.edit().putBoolean("here_auto", false).apply(); startHere(); } // chosen by hand: keep it
         else if (Prefs.VIA.equals(id)) prefs.p.edit().putInt("route", 9).apply(); // the added road is the last one
         else prefs.p.edit().remove("via_place").putInt("route", 0).apply(); // a new trip starts with the quickest road
     }

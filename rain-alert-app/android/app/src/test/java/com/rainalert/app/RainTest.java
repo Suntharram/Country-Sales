@@ -156,7 +156,7 @@ public class RainTest {
     }
 
     @Test public void bikeOnlyWhenAllThreeAreDry() throws Exception {
-        assertEquals("☀️ No rain at home, on the way or at work. Take your bike", Words.trip(trip(true, at8(), at8(), at8())).title("en"));
+        assertEquals("☀️ No rain on your whole trip. Take your bike", Words.trip(trip(true, at8(), at8(), at8())).title("en"));
         Forecast wet = sky(15, 60, 1, 90);
         for (int i = 0; i < 3; i++) {
             Forecast[] f = {at8(), at8(), at8()};
@@ -268,6 +268,23 @@ public class RainTest {
         assertEquals("Test Office", MapLink.name("https://www.google.com/maps/place/Test+Office/@12.9,80.2,17z"));
         assertEquals("Test Office", MapLink.resolve("Test Office\nhttps://www.google.com/maps/@12.9,80.2,17z", p.place(Prefs.HERE)).getString("name"));
         assertEquals("Chennai", Net.area(new org.json.JSONObject("{\"address\":{\"neighbourhood\":\"Ward 174\",\"suburb\":\"Zone 13 Adyar\",\"city\":\"Chennai\"}}")));
+    }
+
+    @Test public void fromAndToCanBeSwappedAndNearbyPlacesWarnOnce() throws Exception {
+        p.place(Prefs.HERE, "Here", 12.94, 80.24);
+        p.place(Prefs.HOME, "Start", 12.941, 80.241);
+        p.swap(); // no destination yet
+        assertEquals("Start", p.place(Prefs.HOME).name);
+        p.place(Prefs.WORK, "End", 12.92, 80.13);
+        assertEquals(2, p.watched().size());
+        p.p.edit().putInt("route", 2).commit();
+        p.swap();
+        assertEquals("End", p.place(Prefs.HOME).name);
+        assertEquals(80.241, p.place(Prefs.WORK).lon, 1e-9);
+        assertEquals(0, p.route());
+        for (int i = 0; i < 9; i++) p.remember("Place " + i % 7, 13, 80);
+        assertEquals(6, p.recent().length());
+        assertEquals("Place 1", p.recent().getJSONObject(0).getString("name"));
     }
 
     @Test public void smallRules() {

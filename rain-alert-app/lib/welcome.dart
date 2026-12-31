@@ -2,8 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
 import 'logo.dart';
-import 'map.dart';
 import 'phone.dart';
+import 'place.dart';
 
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});

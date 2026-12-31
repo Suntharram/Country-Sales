@@ -3,8 +3,8 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import 'design.dart';
-import 'map.dart';
 import 'phone.dart';
+import 'place.dart';
 import 'road_map.dart';
 import 'sun.dart';
 
@@ -83,7 +83,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await Phone.set({'route': i}); // the alerts follow this road too
   }
 
-  /// Home, Work and the trip must not hide the main forecast when they fail.
+  /// From, To and the trip must not hide the main forecast when they fail.
   Future<Json?> _other(Future<Json?> Function() load) async {
     try {
       return await load();
@@ -111,22 +111,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _load();
   }
 
-  /// The phone's own location, or a place on Google Maps.
-  Future<void> _setHere() async {
-    final mine = await askTwo(context, 'Use my location', 'Choose on Google Maps');
-    if (mine == null || !mounted) return;
-    if (!mine) return _setPlace('here');
-    toast(context, 'Finding your location…');
-    String? problem;
-    try {
-      problem = await Phone.useLocation();
-    } catch (e) {
-      problem = errorText(e);
-    }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    if (problem != null) toast(context, problem);
-    _load();
+  Future<void> _swap() async {
+    setState(() {
+      final from = _home;
+      _home = _work;
+      _work = from;
+      _state!.addAll({'home': _state!['work'], 'work': _state!['home']});
+      _roads = null;
+    });
+    await Phone.swap();
+    if (mounted) _load();
   }
 
   Future<void> _removeVia() async {
@@ -151,7 +145,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   forecast: here,
                   trip: _trip,
                   error: _error,
-                  onPlace: _setHere,
+                  onPlace: () => _setPlace('here'),
                   onSettings: () => _open('/settings'),
                 ),
                 Padding(
@@ -159,6 +153,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   child: Column(
                     spacing: 14,
                     children: [
+                      if (state != null)
+                        _FromTo(
+                          from: _placeRow('home', 'From', 'Choose the start', Icons.trip_origin_rounded, _home),
+                          to: _placeRow('work', 'To', 'Search for a place', Icons.location_on_rounded, _work),
+                          onSwap: state['home'] != '' && state['work'] != '' ? _swap : null,
+                        ),
                       if (state != null && !(state['notifications'] && state['battery']))
                         _FixCard(notifications: state['notifications'], onDone: _load),
                       if (state != null)
@@ -173,16 +173,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       _TalkCard(onTap: () => _open(state?['hasKey'] == true ? '/ai' : '/ai-setup')),
                       if (here != null) _NextCard(slots: here['next']),
                       if (here != null) _TodayCard(hours: here['hours']),
-                      AppCard(
-                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-                        child: Column(
-                          children: [
-                            _placeRow('home', 'Home', Icons.home_outlined, _home),
-                            divider,
-                            _placeRow('work', 'Work', Icons.work_outline_rounded, _work),
-                          ],
-                        ),
-                      ),
                       const Text(
                         'Weather data by Open-Meteo.com, with MET Norway as backup.\nMap and places © OpenStreetMap contributors.\nA forecast can miss a sudden shower.',
                         textAlign: TextAlign.center,
@@ -206,33 +196,110 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _placeRow(String id, String name, IconData icon, Json? forecast) {
+  Widget _placeRow(String id, String label, String hint, IconData icon, Json? forecast) {
     final area = (_state?[id] ?? '') as String;
     final rainy = forecast?['rain'] == true;
     final status = area.isEmpty
-        ? 'Add'
+        ? ''
         : forecast == null
-            ? '…'
+            ? ''
             : !rainy
                 ? 'Dry today'
                 : forecast['minutes'] == 0
                     ? 'Rain now'
                     : 'Rain at ${forecast['start']}';
-    return SettingRow(
+    return _PlaceRow(
       icon: icon,
-      title: name,
-      note: area.isEmpty ? 'Tap to choose on the map' : area,
+      label: label,
+      place: area.isEmpty ? hint : area,
+      status: status,
+      chosen: area.isNotEmpty,
+      rainy: rainy,
       onTap: () => _setPlace(id),
-      end: Text(
-        status,
-        style: TextStyle(
-          fontSize: 15,
-          fontWeight: rainy ? FontWeight.w600 : FontWeight.w400,
-          color: rainy ? C.navy : C.muted,
-        ),
-      ),
     );
   }
+}
+
+/// Where the trip starts and where it goes, with a button to turn it around.
+class _FromTo extends StatelessWidget {
+  const _FromTo({required this.from, required this.to, required this.onSwap});
+
+  final Widget from;
+  final Widget to;
+  final VoidCallback? onSwap;
+
+  @override
+  Widget build(BuildContext context) => AppCard(
+        padding: const EdgeInsets.fromLTRB(18, 6, 10, 6),
+        child: Row(
+          children: [
+            Expanded(child: Column(children: [from, divider, to])),
+            const SizedBox(width: 6),
+            RoundIconButton(
+              icon: Icons.swap_vert_rounded,
+              tooltip: 'Swap From and To',
+              background: C.ground,
+              foreground: C.navy,
+              onTap: onSwap,
+            ),
+          ],
+        ),
+      );
+}
+
+class _PlaceRow extends StatelessWidget {
+  const _PlaceRow({
+    required this.icon,
+    required this.label,
+    required this.place,
+    required this.status,
+    required this.chosen,
+    required this.rainy,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label, place, status;
+  final bool chosen, rainy;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          child: Row(
+            children: [
+              Icon(icon, color: C.navy, size: 22),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text.rich(
+                      TextSpan(text: label, children: [
+                        if (status.isNotEmpty)
+                          TextSpan(
+                            text: '  $status',
+                            style: rainy ? const TextStyle(fontWeight: FontWeight.w600, color: C.navy) : null,
+                          ),
+                      ]),
+                      style: rowNote,
+                    ),
+                    Text(
+                      place,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 17, fontWeight: chosen ? FontWeight.w600 : FontWeight.w400, color: chosen ? C.navy : C.muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
 }
 
 class _HomeHeader extends StatelessWidget {
@@ -278,19 +345,28 @@ class _HomeHeader extends StatelessWidget {
     final top = MediaQuery.paddingOf(context).top;
     final (above, big, unit) = _headline;
     final raining = forecast?['rain'] == true;
-    return Container(
-      decoration: const BoxDecoration(
-        color: C.navy,
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(36)),
+    final today = trip?['tomorrow'] == true ? null : trip;
+    final happy = !raining && today?['car'] != true;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 1100),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: happy
+              ? const [Color(0xFF1D63D8), Color(0xFF3B8DF0)]
+              : const [Color(0xFF26364D), Color(0xFF48607E)],
+        ),
+        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(36)),
       ),
       child: Stack(
         children: [
           Positioned(
-            right: 8,
+            right: 4,
             bottom: 14,
-            width: 172,
-            height: 172 * SunScene.size.height / SunScene.size.width,
-            child: SunScene(happy: !raining && trip?['car'] != true, raining: raining),
+            width: 182,
+            height: 182 * SunScene.size.height / SunScene.size.width,
+            child: SunScene(happy: happy, raining: raining || today?['state'] == 2),
           ),
           Padding(
             padding: EdgeInsets.fromLTRB(24, top + 16, 16, 34),
@@ -309,7 +385,7 @@ class _HomeHeader extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text('Your location (tap to change)',
-                                  style: TextStyle(fontSize: 14, color: Color(0xFFB9CDDE))),
+                                  style: TextStyle(fontSize: 14, color: Colors.white)),
                               Text(
                                 place,
                                 maxLines: 1,
@@ -325,14 +401,14 @@ class _HomeHeader extends StatelessWidget {
                     RoundIconButton(
                       icon: Icons.notifications_none_rounded,
                       tooltip: 'Alert settings',
-                      background: C.navyLight,
+                      background: const Color(0x33FFFFFF),
                       foreground: Colors.white,
                       onTap: onSettings,
                     ),
                   ],
                 ),
                 SizedBox(height: raining ? 74 : 118),
-                Text(above, style: const TextStyle(fontSize: 18, color: C.cloud)),
+                Text(above, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500, color: Colors.white)),
                 Text.rich(
                   TextSpan(
                     text: big,
@@ -341,7 +417,7 @@ class _HomeHeader extends StatelessWidget {
                       height: big.length <= 3 ? 1.05 : 1.3,
                       fontWeight: FontWeight.w700,
                       letterSpacing: big.length <= 3 ? -3 : -1,
-                      color: C.yellow,
+                      color: Colors.white,
                     ),
                     children: [
                       if (unit.isNotEmpty)
@@ -358,7 +434,7 @@ class _HomeHeader extends StatelessWidget {
                   width: 172,
                   child: Text(
                     forecast == null ? error ?? '' : _advice(raining),
-                    style: const TextStyle(fontSize: 16, height: 1.4, color: C.cloud),
+                    style: const TextStyle(fontSize: 16, height: 1.4, fontWeight: FontWeight.w600, color: Colors.white),
                   ),
                 ),
               ],
@@ -402,7 +478,7 @@ class _FixCard extends StatelessWidget {
       );
 }
 
-/// Home, the road and Work, with the car or bike decision.
+/// The whole way, with the car or bike decision.
 class _TripCard extends StatelessWidget {
   const _TripCard({
     required this.trip,
@@ -439,14 +515,14 @@ class _TripCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('Home to Work', style: cardTitle),
+            const Text('Car or bike?', style: cardTitle),
             const SizedBox(height: 4),
             Text(
               same
-                  ? 'Home and Work are saved as the same place. Tap one of them below and choose it again.'
+                  ? 'From and To are the same place. Tap one of them above and choose it again.'
                   : chosen
                   ? 'Checking the road between them…'
-                  : 'Choose Home and Work below. The whole way is then checked, to tell you car or bike.',
+                  : 'Choose From and To above. The whole way is then checked, to tell you car or bike.',
               style: rowNote,
             ),
           ],
@@ -480,7 +556,7 @@ class _TripCard extends StatelessWidget {
                       switch (t['state']) {
                         2 => 'Rain is likely on your trip',
                         1 => car ? 'It is cloudy, so it may rain' : 'Some cloud, no rain expected',
-                        _ => 'Dry at home, on the way and at work',
+                        _ => 'Dry all the way',
                       },
                       style: rowNote,
                     ),
@@ -559,7 +635,7 @@ class _TripCard extends StatelessWidget {
     final (icon, color, word) = _looks[s['state'] as int];
     final name = s['name'] as String;
     final chance = s['chance'] as int;
-    final title = first ? 'Home' : (last ? 'Work' : (name.isEmpty ? 'On the way, ${s['km']} km' : name));
+    final title = name.isEmpty ? 'On the way, ${s['km']} km' : name;
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,

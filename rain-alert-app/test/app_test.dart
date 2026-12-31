@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:app/main.dart';
 import 'package:app/road_map.dart';
+import 'package:app/sun.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,7 @@ void main() {
       outfit.addFont(file('fonts/Outfit-$w.ttf'));
     }
     await outfit.load();
+    await SunImages.load();
     await (FontLoader('Noto Sans Tamil')..addFont(file('test/fonts/tamil-test.ttf'))).load();
     await (FontLoader('MaterialIcons')..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
   });
@@ -76,7 +78,13 @@ void main() {
         case 'followLocation':
           return false;
         case 'useLocation':
+          if (located == 'ok') state[c.arguments] = 'Phone Area';
           return located;
+        case 'swap':
+          final from = state['home'];
+          state['home'] = state['work'];
+          state['work'] = from;
+          return null;
         case 'trip':
           return trip == null
               ? null
@@ -146,11 +154,11 @@ void main() {
     await shot(t, '2-home');
     expect(find.textContaining('25', findRichText: true), findsWidgets);
     expect(find.text('Test town'), findsOneWidget);
+    expect(find.text('From  Rain at 3:15 PM', findRichText: true), findsOneWidget);
+    expect(find.text('Search for a place'), findsOneWidget);
     await t.drag(find.byType(ListView), const Offset(0, -2000));
     await t.pumpAndSettle();
     await shot(t, '3-home-lower');
-    expect(find.text('Rain at 3:15 PM'), findsOneWidget);
-    expect(find.text('Add'), findsOneWidget);
     expect(find.text('0.2 mm'), findsOneWidget);
   });
 
@@ -201,7 +209,7 @@ void main() {
     trip = {
       'car': true, 'state': 2, 'tomorrow': false, 'title': '', 'vehicle': 'Take your car.', //
       'stops': [
-        stop('Area A', 0, 0), stop('Middle Town', 5, 2, '3 PM', 60), stop('', 10, 1, '2 PM'), stop('Area B', 15, 0), //
+        stop('Start Area', 0, 0), stop('Middle Town', 5, 2, '3 PM', 60), stop('', 10, 1, '2 PM'), stop('Area B', 15, 0), //
       ],
     };
     await open(t);
@@ -210,7 +218,7 @@ void main() {
     expect(find.text('Rain on your trip. Take your car.'), findsOneWidget); // the top of the screen agrees
     expect(find.text('Wet 3 PM, 60%'), findsOneWidget);
     expect(find.text('On the way, 10 km'), findsOneWidget);
-    expect(find.bySemanticsLabel('Tired sun behind a cloud'), findsOneWidget);
+    expect(find.bySemanticsLabel('Rain falling on an umbrella, dull sun behind a cloud'), findsOneWidget);
   });
 
   testWidgets('another road can be chosen', (t) async {
@@ -237,17 +245,51 @@ void main() {
     expect(find.text('Other Town'), findsOneWidget);
   });
 
-  testWidgets('a place tapped on Google Maps is saved at once', (t) async {
-    tab = {'name': 'Tapped Office', 'lat': 12.97, 'lon': 80.23};
+  Future<void> openTo(WidgetTester t) async {
     await open(t);
-    await t.drag(find.byType(ListView), const Offset(0, -2000));
+    await t.tap(find.text('Search for a place'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Work'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('My Google Maps'));
+  }
+
+  testWidgets('a place tapped on Google Maps is saved at once', (t) async {
+    picked = {'name': 'Tapped Office', 'lat': 12.97, 'lon': 80.23};
+    await openTo(t);
+    await shot(t, '20-to');
+    await t.tap(find.text('Search on Google Maps'));
     await t.pumpAndSettle();
     expect(state['work'], 'Tapped Office');
-    expect(find.text('Work saved: Tapped Office'), findsOneWidget);
+    expect(find.text('Tapped Office'), findsOneWidget); // back on the main screen
+    expect(find.text('Next 3 hours'), findsOneWidget);
+  });
+
+  testWidgets('From takes the phone location, and From and To can be swapped', (t) async {
+    state['work'] = 'Area B';
+    state['recent'] = [
+      {'name': 'Old Place', 'lat': 12.9, 'lon': 80.1},
+    ];
+    await open(t);
+    await t.tap(find.text('Area A'));
+    await t.pumpAndSettle();
+    await shot(t, '21-from');
+    expect(find.text('Old Place'), findsOneWidget);
+    await t.tap(find.text('My location'));
+    await t.pumpAndSettle();
+    expect(calls.lastWhere((c) => c.method == 'useLocation').arguments, 'home');
+    expect(find.text('Phone Area'), findsOneWidget);
+    await t.tap(find.byTooltip('Swap From and To'));
+    await t.pumpAndSettle();
+    expect(state['home'], 'Area B');
+    expect(t.getCenter(find.text('Area B')).dy, lessThan(t.getCenter(find.text('Phone Area')).dy));
+  });
+
+  testWidgets('a recent place is chosen with one tap', (t) async {
+    state['recent'] = [
+      {'name': 'Old Place', 'lat': 12.9, 'lon': 80.1},
+    ];
+    await openTo(t);
+    await t.tap(find.text('Old Place'));
+    await t.pumpAndSettle();
+    expect(state['work'], 'Old Place');
   });
 
   testWidgets('Home and Work at the same place do not freeze the app', (t) async {
@@ -256,7 +298,7 @@ void main() {
       'stops': [stop('Area A', 0, 0), stop('Area A', 0, 0)],
     };
     await open(t);
-    expect(find.textContaining('saved as the same place'), findsOneWidget);
+    expect(find.textContaining('are the same place'), findsOneWidget);
     expect(find.bySemanticsLabel('Map of your roads'), findsNothing);
     // The map itself also survives a road without length.
     const p = [12.94, 80.24];
@@ -272,19 +314,15 @@ void main() {
 
   testWidgets('an unsure spot is checked on the map before saving', (t) async {
     tab = {'name': 'Near Office', 'lat': 12.97, 'lon': 80.23, 'unsure': true};
-    await open(t);
-    await t.drag(find.byType(ListView), const Offset(0, -2000));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Work'));
-    await t.pumpAndSettle();
-    await shot(t, '20-choose');
-    await t.tap(find.text('My Google Maps'));
+    await openTo(t);
+    await t.tap(find.text('My saved places'));
     await t.pumpAndSettle();
     expect(state['work'], '');
     expect(find.text('Near Office'), findsOneWidget);
-    await t.tap(find.text('Save as Work'));
+    await t.tap(find.text('Use this place'));
     await t.pumpAndSettle();
     expect(state['work'], 'Near Office');
+    expect(find.text('Next 3 hours'), findsOneWidget);
   });
 
   testWidgets('my location says what to do when it fails', (t) async {
@@ -293,7 +331,7 @@ void main() {
     await t.tap(find.text('Test town'));
     await t.pumpAndSettle();
     await shot(t, '17-location');
-    await t.tap(find.text('Use my location'));
+    await t.tap(find.text('My location'));
     await t.pumpAndSettle();
     expect(find.textContaining('Location is off'), findsOneWidget);
   });
@@ -310,23 +348,14 @@ void main() {
     expect(find.text('Rain strength'), findsNothing);
   });
 
-  testWidgets('a name the small map does not know opens Google Maps', (t) async {
-    await open(t);
-    await t.drag(find.byType(ListView), const Offset(0, -2000));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Work'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('My Google Maps'));
-    await t.pumpAndSettle();
+  testWidgets('a name the search does not know opens Google Maps', (t) async {
+    await openTo(t);
     await t.enterText(find.byType(TextField), 'nothing');
     await t.testTextInput.receiveAction(TextInputAction.search);
     await t.pumpAndSettle();
     expect(calls.lastWhere((c) => c.method == 'googlePick').arguments, 'nothing');
-    expect(find.text('Google Office'), findsOneWidget);
-    await shot(t, '16-google-pick');
-    await t.tap(find.text('Save as Work'));
-    await t.pumpAndSettle();
     expect(state['work'], 'Google Office');
+    expect(find.text('Next 3 hours'), findsOneWidget);
   });
 
   testWidgets('the sun dances when dry and droops in rain', (t) async {
@@ -337,7 +366,7 @@ void main() {
     };
     await open(t, still: false);
     await t.pump(const Duration(milliseconds: 100));
-    expect(find.bySemanticsLabel('Happy dancing sun'), findsOneWidget);
+    expect(find.bySemanticsLabel('Bright sun dancing on an umbrella'), findsOneWidget);
     expect(find.text('Take your bike'), findsOneWidget);
     for (var i = 0; i < 4; i++) {
       await t.pump(const Duration(milliseconds: 300));
@@ -347,51 +376,54 @@ void main() {
     forecast['rain'] = true;
     await open(t, still: false);
     await t.pump(const Duration(milliseconds: 100));
-    expect(find.bySemanticsLabel('Tired sun in the rain'), findsOneWidget);
+    expect(find.bySemanticsLabel('Rain falling on an umbrella, dull sun behind a cloud'), findsOneWidget);
     for (var i = 0; i < 2; i++) {
       await t.pump(const Duration(milliseconds: 700));
       await shot(t, 'sun-rain-$i');
     }
   });
 
-  testWidgets('home is chosen on the map by search', (t) async {
-    await open(t);
+  testWidgets('To is found by name, and From with a pin on the map', (t) async {
+    await openTo(t);
+    await t.enterText(find.byType(TextField), 'office');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    await shot(t, '12-search');
+    await t.tap(find.text('Test Office'));
+    await t.pumpAndSettle();
+    final saved = calls.lastWhere((c) => c.method == 'savePlace').arguments as Map;
+    expect(saved, {'id': 'work', 'name': 'Test Office', 'lat': 12.99, 'lon': 80.25});
+    expect(find.text('Test Office'), findsOneWidget);
+
     await t.tap(find.text('Settings'));
     await t.pumpAndSettle();
     await t.scrollUntilVisible(find.text('Travel hours'), 200, scrollable: find.byType(Scrollable).first);
     await t.pumpAndSettle();
+    await t.ensureVisible(find.text('From'));
+    await t.pumpAndSettle();
     await shot(t, '11-settings-trip');
-    await t.ensureVisible(find.text('Work'));
+    await t.tap(find.text('From'));
     await t.pumpAndSettle();
-    await t.tap(find.text('Work'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('My Google Maps'));
-    await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField), 'office');
-    await t.testTextInput.receiveAction(TextInputAction.search);
-    await t.pumpAndSettle();
-    await shot(t, '12-map-search');
-    await t.tap(find.text('Test Office'));
+    await t.tap(find.text('Put a pin on the map'));
     await t.pumpAndSettle();
     await shot(t, '13-map-pin');
-    await t.tap(find.text('Save as Work'));
+    await t.tap(find.text('Use this place'));
     await t.pumpAndSettle();
-    final saved = calls.lastWhere((c) => c.method == 'savePlace').arguments as Map;
-    expect(saved['id'], 'work');
-    expect(saved['name'], 'Test Office');
-    expect(saved['lat'], closeTo(12.99, .001));
+    final pin = calls.lastWhere((c) => c.method == 'savePlace').arguments as Map;
+    expect(pin['id'], 'home');
+    expect(pin['lat'], closeTo(13.01, .001));
   });
 
-  testWidgets('a place shared from Google Maps can be saved as home', (t) async {
+  testWidgets('a place shared from Google Maps can be saved as From', (t) async {
     await open(t);
     await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
         'rain', const StandardMethodCodec().encodeMethodCall(const MethodCall('open', '/shared')), (_) {});
     await t.pumpAndSettle();
     expect(find.text('Shared Office'), findsOneWidget);
-    await t.tap(find.widgetWithText(ChoiceChip, 'Home'));
+    await t.tap(find.widgetWithText(ChoiceChip, 'From'));
     await t.pumpAndSettle();
     await shot(t, '14-map-shared');
-    await t.tap(find.text('Save as Home'));
+    await t.tap(find.text('Use this place'));
     await t.pumpAndSettle();
     expect(state['home'], 'Shared Office');
     expect(find.text('Next 3 hours'), findsOneWidget);
@@ -399,6 +431,8 @@ void main() {
 
   testWidgets('spoken question gets a spoken answer', (t) async {
     await open(t);
+    await t.ensureVisible(find.text('Talk to the AI'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Talk to the AI'));
     await t.pumpAndSettle();
     await t.tap(find.text('Tap and speak'));
@@ -411,6 +445,8 @@ void main() {
   testWidgets('without a key, the AI card opens setup', (t) async {
     state['hasKey'] = false;
     await open(t);
+    await t.ensureVisible(find.text('Talk to the AI'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Talk to the AI'));
     await t.pumpAndSettle();
     await shot(t, '9-ai-setup');

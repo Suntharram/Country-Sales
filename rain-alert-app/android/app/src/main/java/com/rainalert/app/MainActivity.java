@@ -3,6 +3,7 @@ package com.rainalert.app;
 import android.Manifest;
 import android.accounts.AccountManager;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -17,6 +18,12 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.speech.RecognizerIntent;
+import android.widget.RemoteViews;
+import android.widget.Toast;
+
+import androidx.browser.customtabs.CustomTabColorSchemeParams;
+import androidx.browser.customtabs.CustomTabsClient;
+import androidx.browser.customtabs.CustomTabsIntent;
 
 import org.json.JSONObject;
 
@@ -41,12 +48,16 @@ public class MainActivity extends FlutterActivity {
     private MethodChannel channel;
     private MethodChannel.Result waitingSpeech, waitingAccount, waitingPlace;
     private String placeName = "";
+    /** Sent by the button under Google Maps in the browser, with the page's address. */
+    private static final String FROM_BROWSER = "com.rainalert.app.PLACE";
+    private boolean browsing;
 
     @Override protected void onCreate(Bundle state) {
         prefs = new Prefs(this);
         // A fresh install after today's alert time should not alert at once.
         if (!prefs.p.contains("last_daily")) Alerts.markDaily(prefs, ZonedDateTime.now());
         super.onCreate(state);
+        if (state == null && FROM_BROWSER.equals(getIntent().getAction())) fromBrowser(getIntent()); // the app was closed meanwhile
         Alerts.schedule(this);
         io.execute(() -> check(false)); // sends today's alert if it was missed
     }
@@ -54,13 +65,24 @@ public class MainActivity extends FlutterActivity {
     @Override public String getInitialRoute() { return route(getIntent()); }
 
     private static String route(Intent i) {
-        return Intent.ACTION_SEND.equals(i.getAction()) ? "/shared" : i.getBooleanExtra("alert", false) ? "/alert" : "/";
+        // Opened again from the list of recent apps, an old share must not be handled twice.
+        boolean old = (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        return old ? "/" : Intent.ACTION_SEND.equals(i.getAction()) ? "/shared" : i.getBooleanExtra("alert", false) ? "/alert" : "/";
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (FROM_BROWSER.equals(intent.getAction())) { fromBrowser(intent); return; }
         if (!"/".equals(route(intent)) && channel != null) channel.invokeMethod("open", route(intent));
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (!browsing) return; // back from the browser without a place
+        browsing = false;
+        answer(waitingPlace, null);
+        waitingPlace = null;
     }
 
     @Override protected void onDestroy() {
@@ -116,20 +138,11 @@ public class MainActivity extends FlutterActivity {
                 });
                 break;
             case "search": later(r, () -> Net.places(call.arguments(), prefs.place(Prefs.HERE)).toString()); break;
-            case "savePlace": later(r, () -> {
-                double lat = call.argument("lat"), lon = call.argument("lon");
-                String name = call.argument("name");
-                if (name.isEmpty()) try { name = Net.areaName(lat, lon); } catch (Exception e) { name = ""; }
-                String id = call.argument("id");
-                prefs.place(id, name.isEmpty() ? "Pinned place" : name, lat, lon);
-                if (Prefs.HERE.equals(id)) prefs.p.edit().putBoolean("here_auto", false).apply(); // chosen by hand: keep it
-                else if (Prefs.VIA.equals(id)) prefs.p.edit().putInt("route", 9).apply(); // the added road is the last one
-                else prefs.p.edit().remove("via_place").putInt("route", 0).apply(); // a new trip starts with the quickest road
-                return null;
-            }); break;
+            case "savePlace": later(r, () -> { save(call.argument("id"), call.argument("name"), call.argument("lat"), call.argument("lon")); return null; }); break;
             case "whereAmI": where.ask((result, l) -> r.success(l == null ? null : new double[]{l.getLatitude(), l.getLongitude()})); break;
             case "openGoogleMaps": openGoogleMaps(call.arguments()); r.success(null); break;
             case "googlePick": pick(GooglePick.search(call.arguments(), prefs.place(Prefs.HERE)), "", r); break;
+            case "googleTab": browse(call.arguments(), r); break;
             case "shared": shared(r); break;
             case "useLocation": useLocation(r); break;
             case "followLocation": followLocation(r); break;
@@ -263,6 +276,57 @@ public class MainActivity extends FlutterActivity {
         startActivityForResult(new Intent(this, GooglePick.class).setData(page), PLACE);
     }
 
+    private void save(String id, String name, double lat, double lon) {
+        if (name.isEmpty()) try { name = Net.areaName(lat, lon); } catch (Exception e) { android.util.Log.w("RainAlert", "No area name", e); }
+        prefs.place(id, name.isEmpty() ? "Pinned place" : name, lat, lon);
+        if (Prefs.HERE.equals(id)) prefs.p.edit().putBoolean("here_auto", false).apply(); // chosen by hand: keep it
+        else if (Prefs.VIA.equals(id)) prefs.p.edit().putInt("route", 9).apply(); // the added road is the last one
+        else prefs.p.edit().remove("via_place").putInt("route", 0).apply(); // a new trip starts with the quickest road
+    }
+
+    /** Google Maps in the phone's browser, where the person's Google account and saved places already are. */
+    private void browse(String id, MethodChannel.Result r) {
+        Prefs.Place at = prefs.place(id) != null ? prefs.place(id) : prefs.place(Prefs.HERE);
+        Uri page = GooglePick.search("", at);
+        String browser = CustomTabsClient.getPackageName(this, List.of("com.android.chrome"));
+        if (browser == null) { pick(page, "", r); return; }
+        answer(waitingPlace, null);
+        waitingPlace = r;
+        prefs.p.edit().putString("browsing_for", id).commit();
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0); // the browser fills in the address
+        PendingIntent back = PendingIntent.getActivity(this, 7, new Intent(this, MainActivity.class).setAction(FROM_BROWSER), flags);
+        CustomTabsIntent tab = new CustomTabsIntent.Builder()
+                .setDefaultColorSchemeParams(new CustomTabColorSchemeParams.Builder().setToolbarColor(0xFF17324D).build())
+                .setSecondaryToolbarViews(new RemoteViews(getPackageName(), R.layout.save_bar), new int[]{R.id.save_place}, back)
+                .addMenuItem("Save in Rain alert", back)
+                .setShareState(CustomTabsIntent.SHARE_STATE_ON).build();
+        tab.intent.setPackage(browser);
+        try { tab.launchUrl(this, page); browsing = true; }
+        catch (ActivityNotFoundException e) { waitingPlace = null; pick(page, "", r); }
+    }
+
+    /** The page's address when the person tapped the save bar. */
+    private void fromBrowser(Intent i) {
+        String url = i.getDataString(), id = prefs.p.getString("browsing_for", Prefs.HOME);
+        MethodChannel.Result r = waitingPlace;
+        waitingPlace = null;
+        browsing = false;
+        double[] at = MapLink.isPlace(url) ? MapLink.pin(url) : null;
+        if (at != null && r == null) { // nobody is waiting any more: save it here
+            String name = MapLink.name(url);
+            io.execute(() -> save(id, name, at[0], at[1]));
+        } else if (at != null) r.success(place(MapLink.name(url), at[0], at[1], false));
+        else if (MapLink.isPlace(url) && r != null) pick(Uri.parse(url), "", r); // the page itself knows the exact spot
+        else {
+            Toast.makeText(this, "Tap a place on the map first, then the yellow bar", Toast.LENGTH_LONG).show();
+            answer(r, null);
+        }
+    }
+
+    private static String place(String name, double lat, double lon, boolean unsure) {
+        return new JSONObject(Map.of("name", name, "lat", lat, "lon", lon, "unsure", unsure)).toString();
+    }
+
     /** A place shared from Google Maps. Most links only say where they lead once Google's page is open. */
     private void shared(MethodChannel.Result r) {
         String text = getIntent().getStringExtra(Intent.EXTRA_TEXT), subject = getIntent().getStringExtra(Intent.EXTRA_SUBJECT);
@@ -335,8 +399,8 @@ public class MainActivity extends FlutterActivity {
         } else if (request == PLACE) {
             String name = !ok ? "" : placeName.isEmpty() ? data.getStringExtra("name") : placeName;
             if (result == GooglePick.OTHER) answer(waitingPlace, "{\"other\":true}");
-            else answer(waitingPlace, ok ? new JSONObject(Map.of("name", name, "lat", data.getDoubleExtra("lat", 0),
-                    "lon", data.getDoubleExtra("lon", 0))).toString() : null);
+            else answer(waitingPlace, ok ? place(name, data.getDoubleExtra("lat", 0), data.getDoubleExtra("lon", 0),
+                    data.getBooleanExtra("unsure", false)) : null);
             waitingPlace = null;
         } else if (request == ACCOUNT) {
             if (ok) {

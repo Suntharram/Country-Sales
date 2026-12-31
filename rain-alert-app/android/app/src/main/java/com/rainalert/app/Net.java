@@ -36,7 +36,7 @@ final class Net {
         try {
             c.setConnectTimeout(timeoutMs);
             c.setReadTimeout(timeoutMs);
-            c.setRequestProperty("User-Agent", "RainAlertApp/4.2");
+            c.setRequestProperty("User-Agent", "RainAlertApp/4.3");
             if (key != null) c.setRequestProperty("x-goog-api-key", key);
             if (body != null) {
                 c.setDoOutput(true);

@@ -13,8 +13,11 @@ final _navigator = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final state = await Phone.state();
-  runApp(RainAlertApp(welcomed: state['welcomed'] as bool));
+  var welcomed = true;
+  try {
+    welcomed = (await Phone.state().timeout(const Duration(seconds: 5)))['welcomed'] as bool;
+  } catch (_) {} // open anyway rather than stay on an empty screen
+  runApp(RainAlertApp(welcomed: welcomed));
 }
 
 class RainAlertApp extends StatelessWidget {

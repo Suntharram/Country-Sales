@@ -106,7 +106,7 @@ public class GooglePick extends Activity {
         use.setTextColor(NAVY);
         use.setBackgroundColor(YELLOW);
         use.setOnClickListener(v -> {
-            if (!done(web.getUrl(), false)) Toast.makeText(this, "Tap a place on the map first", Toast.LENGTH_LONG).show();
+            if (!MapLink.isPlace(web.getUrl()) || !done(web.getUrl(), false)) Toast.makeText(this, "Tap a place on the map first", Toast.LENGTH_LONG).show();
         });
         page.addView(use, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, pad * 7 / 2));
         setContentView(page);
@@ -118,7 +118,7 @@ public class GooglePick extends Activity {
 
     /** The address bar names the exact place, sometimes a moment after the page opens. */
     private void look(String url) {
-        if (url == null || !url.contains("/maps/place/") || done(url, true)) return;
+        if (!MapLink.isPlace(url) || done(url, true)) return;
         wait.removeCallbacksAndMessages(null);
         wait.postDelayed(() -> done(web.getUrl(), false), 3000);
     }
@@ -126,7 +126,8 @@ public class GooglePick extends Activity {
     private boolean done(String url, boolean exactOnly) {
         double[] at = url == null || isFinishing() ? null : exactOnly ? MapLink.pin(url) : MapLink.position(url);
         if (at == null) return false;
-        setResult(RESULT_OK, new Intent().putExtra("name", MapLink.name(url)).putExtra("lat", at[0]).putExtra("lon", at[1]));
+        setResult(RESULT_OK, new Intent().putExtra("name", MapLink.name(url)).putExtra("lat", at[0]).putExtra("lon", at[1])
+                .putExtra("unsure", MapLink.pin(url) == null));
         finish();
         return true;
     }

@@ -37,6 +37,7 @@ class RoadMap extends StatelessWidget {
                 initialCameraFit: CameraFit.coordinates(
                   coordinates: [for (final l in lines) ...l],
                   padding: const EdgeInsets.all(26),
+                  maxZoom: 16, // without a limit, two equal points zoom in for ever and freeze the app
                 ),
               ),
               children: [

@@ -235,9 +235,12 @@ public class RainTest {
         android.webkit.WebViewClient page = shadowOf(a.web).getWebViewClient();
         page.doUpdateVisitedHistory(a.web, "https://www.google.com/maps/search/test", false);
         assertFalse(a.isFinishing());
+        assertFalse(MapLink.isPlace("https://www.google.com/maps/@12.9,80.2,15z")); // only the map: must not be saved as a place
+        assertFalse(MapLink.isPlace(null));
         page.doUpdateVisitedHistory(a.web, "https://www.google.com/maps/place/Test+Office/@12.9,80.2,17z/data=!4m6!3m5!1s0x1:0x2!8m2!3d12.98!4d80.25", false);
         assertTrue(a.isFinishing());
         Intent back = shadowOf(a).getResultIntent();
+        assertFalse(back.getBooleanExtra("unsure", true));
         assertEquals("Test Office", back.getStringExtra("name"));
         assertEquals(12.98, back.getDoubleExtra("lat", 0), 1e-9);
     }

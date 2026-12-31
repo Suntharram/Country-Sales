@@ -10,6 +10,8 @@ import android.location.LocationManager;
 import android.net.Uri;
 import android.provider.Settings;
 
+import androidx.core.location.LocationManagerCompat;
+
 import com.google.android.gms.common.api.ResolvableApiException;
 import com.google.android.gms.location.CurrentLocationRequest;
 import com.google.android.gms.location.FusedLocationProviderClient;
@@ -35,7 +37,7 @@ final class Where {
 
     private boolean permitted() { return has(Manifest.permission.ACCESS_COARSE_LOCATION); }
 
-    private boolean on() { return activity.getSystemService(LocationManager.class).isLocationEnabled(); }
+    private boolean on() { return LocationManagerCompat.isLocationEnabled(activity.getSystemService(LocationManager.class)); }
 
     /** Without asking anything; for keeping the place up to date. */
     void quietly(Then then) {

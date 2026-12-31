@@ -7,13 +7,16 @@ import 'phone.dart';
 
 const _titles = {'home': 'Home', 'work': 'Work', 'here': 'My area', 'via': 'Way to work'};
 
-/// Opens Google Maps to choose 'here', 'home', 'work' or 'via'. True when a place was saved.
+/// Chooses 'here', 'home', 'work' or 'via' on Google Maps. True when a place was saved.
 Future<bool> choosePlace(BuildContext context, String id) async {
   _MapScreenState._lastId = id == 'via' ? 'work' : id; // where a place shared from Google Maps should go
+  final mine = await askTwo(context, 'My Google Maps', 'Quick search without account');
+  if (mine == null || !context.mounted) return false;
+  Map<String, dynamic>? place;
   try {
-    final place = await Phone.googlePick('');
+    place = mine ? await Phone.googleTab(id) : await Phone.googlePick('');
     if (place == null || !context.mounted) return false;
-    if (place['other'] != true) {
+    if (place['other'] != true && place['unsure'] != true) {
       await Phone.savePlace(id, place['name'], (place['lat'] as num).toDouble(), (place['lon'] as num).toDouble());
       if (context.mounted) toast(context, '${_titles[id]} saved${place['name'] == '' ? '' : ': ${place['name']}'}');
       return true;
@@ -22,14 +25,44 @@ Future<bool> choosePlace(BuildContext context, String id) async {
     if (context.mounted) toast(context, errorText(e));
   }
   if (!context.mounted) return false;
-  return await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => MapScreen(id: id))) ?? false;
+  // Not sure of the exact spot: let the person check the pin.
+  final check = place?['unsure'] == true ? place : null;
+  return await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => MapScreen(id: id, place: check))) ?? false;
 }
+
+/// Two choices from the bottom of the screen: true for the first, false for the second, null for neither.
+Future<bool?> askTwo(BuildContext context, String first, String second) => showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Colors.white,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 12,
+            children: [
+              PillButton(
+                label: first,
+                background: C.yellow,
+                foreground: C.navy,
+                onTap: () => Navigator.pop(context, true),
+              ),
+              OutlinePill(label: second, onTap: () => Navigator.pop(context, false)),
+            ],
+          ),
+        ),
+      ),
+    );
 
 /// Search, move the map under the pin, or tap a place on Google Maps.
 class MapScreen extends StatefulWidget {
-  const MapScreen({super.key, this.id, this.shared = false});
+  const MapScreen({super.key, this.id, this.place, this.shared = false});
 
   final String? id;
+
+  /// A place to start from, whose pin should be checked.
+  final Map<String, dynamic>? place;
 
   /// Opened by sharing a place from Google Maps.
   final bool shared;
@@ -71,6 +104,10 @@ class _MapScreenState extends State<MapScreen> {
       _start = LatLng((s['${from}_lat'] as num).toDouble(), (s['${from}_lon'] as num).toDouble());
       if (from == _id) _name = s[_id];
     });
+    if (widget.place != null) {
+      _show(widget.place!);
+      toast(context, 'Check that the pin is on your place');
+    }
     if (!widget.shared) return;
     await _try(() async {
       final place = await Phone.shared();

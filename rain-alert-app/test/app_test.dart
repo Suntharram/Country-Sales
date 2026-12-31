@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:app/main.dart';
+import 'package:app/road_map.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,7 +14,7 @@ late Map<String, dynamic> forecast;
 Map<String, dynamic>? trip, otherRoad;
 final calls = <MethodCall>[];
 String located = 'ok';
-Map<String, dynamic>? picked;
+Map<String, dynamic>? picked, tab;
 
 Map<String, dynamic> hour(String t, int chance, double mm) =>
     {'time': t, 'chance': chance, 'mm': mm, 'rainy': chance >= 40 || mm >= .5};
@@ -34,6 +35,7 @@ void main() {
     calls.clear();
     located = 'ok';
     picked = {'other': true};
+    tab = {'other': true};
     state = {
       'welcomed': true, 'hour': 8, 'minute': 0, 'lead': 30, 'level': 'Light', 'language': 'ta', 'speak': true, //
       'quiet': true, 'hasKey': true, 'account': '', 'here': 'Test town', 'home': 'Area A', 'work': '',
@@ -85,6 +87,8 @@ void main() {
                     if (otherRoad != null) {...otherRoad!, 'minutes': 58, 'km': 18, 'via': 'Other Town', 'line': [[13.0, 80.24], [12.98, 80.17], [12.92, 80.13]]},
                   ],
                 });
+        case 'googleTab':
+          return tab == null ? null : jsonEncode(tab);
         case 'googlePick':
           return jsonEncode(c.arguments == 'nothing' ? {'name': 'Google Office', 'lat': 12.97, 'lon': 80.23} : picked);
         case 'search' when c.arguments == 'nothing':
@@ -234,14 +238,53 @@ void main() {
   });
 
   testWidgets('a place tapped on Google Maps is saved at once', (t) async {
-    picked = {'name': 'Tapped Office', 'lat': 12.97, 'lon': 80.23};
+    tab = {'name': 'Tapped Office', 'lat': 12.97, 'lon': 80.23};
     await open(t);
     await t.drag(find.byType(ListView), const Offset(0, -2000));
     await t.pumpAndSettle();
     await t.tap(find.text('Work'));
     await t.pumpAndSettle();
+    await t.tap(find.text('My Google Maps'));
+    await t.pumpAndSettle();
     expect(state['work'], 'Tapped Office');
     expect(find.text('Work saved: Tapped Office'), findsOneWidget);
+  });
+
+  testWidgets('Home and Work at the same place do not freeze the app', (t) async {
+    trip = {
+      'car': false, 'state': 0, 'tomorrow': false, 'title': '', 'vehicle': 'Take your bike.', //
+      'stops': [stop('Area A', 0, 0), stop('Area A', 0, 0)],
+    };
+    await open(t);
+    expect(find.textContaining('saved as the same place'), findsOneWidget);
+    expect(find.bySemanticsLabel('Map of your roads'), findsNothing);
+    // The map itself also survives a road without length.
+    const p = [12.94, 80.24];
+    final end = {'lat': p[0], 'lon': p[1], 'state': 0};
+    await t.pumpWidget(MaterialApp(
+      home: RoadMap(routes: [
+        {'line': [p, p], 'stops': [end, end]},
+      ], chosen: 0),
+    ));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('an unsure spot is checked on the map before saving', (t) async {
+    tab = {'name': 'Near Office', 'lat': 12.97, 'lon': 80.23, 'unsure': true};
+    await open(t);
+    await t.drag(find.byType(ListView), const Offset(0, -2000));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Work'));
+    await t.pumpAndSettle();
+    await shot(t, '20-choose');
+    await t.tap(find.text('My Google Maps'));
+    await t.pumpAndSettle();
+    expect(state['work'], '');
+    expect(find.text('Near Office'), findsOneWidget);
+    await t.tap(find.text('Save as Work'));
+    await t.pumpAndSettle();
+    expect(state['work'], 'Near Office');
   });
 
   testWidgets('my location says what to do when it fails', (t) async {
@@ -272,6 +315,8 @@ void main() {
     await t.drag(find.byType(ListView), const Offset(0, -2000));
     await t.pumpAndSettle();
     await t.tap(find.text('Work'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('My Google Maps'));
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField), 'nothing');
     await t.testTextInput.receiveAction(TextInputAction.search);
@@ -319,6 +364,8 @@ void main() {
     await t.ensureVisible(find.text('Work'));
     await t.pumpAndSettle();
     await t.tap(find.text('Work'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('My Google Maps'));
     await t.pumpAndSettle();
     await t.enterText(find.byType(TextField), 'office');
     await t.testTextInput.receiveAction(TextInputAction.search);

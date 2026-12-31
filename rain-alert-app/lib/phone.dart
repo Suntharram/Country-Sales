@@ -54,6 +54,12 @@ class Phone {
     return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
   }
 
+  /// Google Maps in the phone's browser, signed in as the person. Same answer as [googlePick].
+  static Future<Map<String, dynamic>?> googleTab(String id) async {
+    final s = await _channel.invokeMethod<String>('googleTab', id);
+    return s == null ? null : jsonDecode(s) as Map<String, dynamic>;
+  }
+
   static Future<void> openGoogleMaps(String query) => _channel.invokeMethod('openGoogleMaps', query);
 
   /// Asks for permission and to turn location on if needed. Null when it worked, else what to tell the person.

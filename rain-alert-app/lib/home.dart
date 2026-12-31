@@ -113,29 +113,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// The phone's own location, or a place on Google Maps.
   Future<void> _setHere() async {
-    final mine = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: true,
-      backgroundColor: Colors.white,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 12,
-            children: [
-              PillButton(
-                label: 'Use my location',
-                background: C.yellow,
-                foreground: C.navy,
-                onTap: () => Navigator.pop(context, true),
-              ),
-              OutlinePill(label: 'Choose on Google Maps', onTap: () => Navigator.pop(context, false)),
-            ],
-          ),
-        ),
-      ),
-    );
+    final mine = await askTwo(context, 'Use my location', 'Choose on Google Maps');
     if (mine == null || !mounted) return;
     if (!mine) return _setPlace('here');
     toast(context, 'Finding your location…');
@@ -451,7 +429,12 @@ class _TripCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = trip;
-    if (t == null) {
+    final ends = t?['stops'] as List?;
+    // The road between equal places makes no sense, and is most likely a mistake.
+    final same = ends != null &&
+        ((ends.first['lat'] as num) - (ends.last['lat'] as num)).abs() < .001 &&
+        ((ends.first['lon'] as num) - (ends.last['lon'] as num)).abs() < .001;
+    if (t == null || same) {
       return AppCard(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -459,7 +442,9 @@ class _TripCard extends StatelessWidget {
             const Text('Home to Work', style: cardTitle),
             const SizedBox(height: 4),
             Text(
-              chosen
+              same
+                  ? 'Home and Work are saved as the same place. Tap one of them below and choose it again.'
+                  : chosen
                   ? 'Checking the road between them…'
                   : 'Choose Home and Work below. The whole way is then checked, to tell you car or bike.',
               style: rowNote,

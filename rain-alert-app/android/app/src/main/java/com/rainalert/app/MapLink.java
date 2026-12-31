@@ -19,6 +19,8 @@ final class MapLink {
             VIEW = Pattern.compile("@" + N + "," + N),
             NAME = Pattern.compile("(?:/maps/place/|[?&]q=)([^/&@]+)");
 
+    static boolean isPlace(String link) { return link != null && link.contains("/maps/place/"); }
+
     /** The exact place only. */
     static double[] pin(String link) { return find(link, PIN); }
 

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shown under Google Maps in the browser. -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/save_place"
+    android:layout_width="match_parent"
+    android:layout_height="56dp"
+    android:background="#FFC83D"
+    android:gravity="center"
+    android:text="Tap a place, then save it here"
+    android:textColor="#17324D"
+    android:textSize="18sp"
+    android:textStyle="bold" />

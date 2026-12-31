@@ -66,6 +66,7 @@ flutter {
 }
 
 dependencies {
+    implementation("androidx.browser:browser:1.8.0")
     implementation("com.google.android.gms:play-services-location:21.4.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
